@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Activity, Check, Copy, Eye, KeyRound, LayoutGrid, Lock, LockOpen, Plus, Puzzle,
   RefreshCw, RotateCcw, Search, Settings as SettingsIcon, ShieldCheck, Trash2,
@@ -120,7 +121,15 @@ function Slider({ label, value, display, min, max, step, onChange, hint }: {
 
 export default function ModelsView() {
   const s = useStore();
-  const [tab, setTab] = useState<Tab>('models');
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const [tab, setTab] = useState<Tab>(
+    tabParam === 'keys' || tabParam === 'global' ? tabParam : 'models',
+  );
+  // Deep links like #/models?tab=keys (e.g. Chat's missing-key banner).
+  useEffect(() => {
+    if (tabParam === 'keys' || tabParam === 'global' || tabParam === 'models') setTab(tabParam);
+  }, [tabParam]);
   const [providerFilter, setProviderFilter] = useState<'all' | ProviderId>('all');
   const [search, setSearch] = useState('');
   const [freeOnly, setFreeOnly] = useState(false);

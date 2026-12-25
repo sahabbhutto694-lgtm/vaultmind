@@ -42,7 +42,8 @@ export default function ChatView() {
   const skill = allSkills(s).find((x) => x.id === s.activeSkillId) ?? null;
   const folder = s.folders.find((f) => f.id === chat?.folderId) ?? null;
   const hasKey = Boolean(s.apiKeys[s.settings.provider]) || s.settings.provider === 'custom';
-  const showOnboarding = !s.settings.demoMode && !hasKey && (chat?.messages.length ?? 0) === 0;
+  const missingKey = !s.settings.demoMode && !hasKey;
+  const showOnboarding = missingKey && (chat?.messages.length ?? 0) === 0;
 
   const systemPrompt = useMemo(
     () => [readModelSystemPrompt(`${s.settings.provider}:${s.settings.model}`) || s.settings.systemPrompt, skill?.instructions, folder?.instructions].filter(Boolean).join('\n\n'),
@@ -62,6 +63,12 @@ export default function ChatView() {
   async function send() {
     const raw = input.trim();
     if (!raw || busy) return;
+    // Demo Mode OFF + no key for the selected provider: never fake a demo
+    // reply. Keep the typed message and let the inline banner guide the user.
+    if (missingKey) {
+      s.toast('Add an API key to chat live, or turn Demo Mode back on.');
+      return;
+    }
     let chatId = chat?.id;
     if (!chatId) chatId = s.newChat();
     const current = useStore.getState().chats.find((c) => c.id === chatId);
@@ -114,7 +121,7 @@ export default function ChatView() {
     };
 
     try {
-      if (s.settings.demoMode || !hasKey) {
+      if (s.settings.demoMode) {
         await streamDemo(promptForModel, systemPrompt, onToken);
       } else {
         abortRef.current = new AbortController();
@@ -280,6 +287,28 @@ export default function ChatView() {
       </div>
 
       <div className="pb-4 pt-2">
+        {missingKey && (
+          <div role="alert" className="mb-3 rounded-2xl border border-amber-300/70 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+            <p className="flex items-start gap-2 text-sm font-medium text-amber-900 dark:text-amber-200">
+              <KeyRound size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />
+              Add a free OpenRouter API key ($0, no credit card) to chat live with <span className="font-mono">:free</span> models
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button className={btnPrimary} onClick={() => navigate('/models?tab=keys')}>
+                <KeyRound size={15} strokeWidth={1.75} /> Open API Keys
+              </button>
+              <a className={btnGhost} href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">
+                Get Free Key
+              </a>
+              <button
+                className="shrink-0 whitespace-nowrap px-1 py-1.5 text-sm font-medium text-cobalt hover:underline"
+                onClick={() => { s.setSettings({ demoMode: true }); s.toast('Demo Mode on — send any message.'); }}
+              >
+                Turn Demo Mode back on
+              </button>
+            </div>
+          </div>
+        )}
         {skill && (
           <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-emerald2/10 px-3 py-1 text-xs font-medium text-emerald2">
             <Sparkles size={13} strokeWidth={1.75} /> Skill: {skill.name}
