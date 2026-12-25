@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { HashRouter, Routes, Route, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
-  MessageSquare, Scale, Blocks, Puzzle, KeyRound, Plus, Search, FolderPlus,
+  MessageSquare, Scale, Blocks, Puzzle, KeyRound, Cpu, Settings as SettingsIcon, Plus, Search, FolderPlus,
   Trash2, Sun, Moon, ShieldCheck, X, Crown, BookMarked, PanelLeft, Share2, Download, Upload, Users, Lock,
 } from 'lucide-react';
 import { useStore } from './store/store';
@@ -9,17 +9,21 @@ import { Modal, Toasts, ArtifactFrame, btnPrimary, btnGhost, inputCls, labelCls 
 import ChatView from './views/ChatView';
 import { downloadText } from './core/plugins/plugins';
 import CompareView from './views/CompareView';
-import SkillsHubView from './views/SkillsHubView';
 import PluginsView from './views/PluginsView';
-import SettingsVaultView from './views/SettingsVaultView';
+import ModelsView from './views/ModelsView';
+import SettingsView from './views/SettingsView';
 
 const NAV = [
   { to: '/', label: 'Chat', icon: MessageSquare },
   { to: '/compare', label: 'Compare', icon: Scale },
-  { to: '/skills', label: 'Skills Hub', icon: Blocks },
+  { to: '/models', label: 'Models', icon: Cpu },
   { to: '/plugins', label: 'Plugins', icon: Puzzle },
-  { to: '/vault', label: 'API Vault', icon: KeyRound },
+  { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ];
+const TITLES: Record<string, string> = {
+  '/': 'Chat', '/compare': 'Compare', '/models': 'Models', '/plugins': 'Plugins Hub',
+  '/skills': 'Plugins Hub', '/settings': 'Settings', '/vault': 'Settings',
+};
 
 function Sidebar() {
   const s = useStore();
@@ -171,7 +175,7 @@ function Sidebar() {
 function Header() {
   const s = useStore();
   const location = useLocation();
-  const title = NAV.find((n) => n.to === location.pathname)?.label ?? 'VaultMind';
+  const title = TITLES[location.pathname] ?? 'VaultMind';
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-white/80 px-4 backdrop-blur dark:border-white/10 dark:bg-surface/80">
       <button className="rounded-lg p-2 text-sub hover:bg-canvas dark:hover:bg-elevated md:hidden"
@@ -403,9 +407,11 @@ function Shell() {
           <Routes>
             <Route path="/" element={<ChatView />} />
             <Route path="/compare" element={<CompareView />} />
-            <Route path="/skills" element={<SkillsHubView />} />
+            <Route path="/models" element={<ModelsView />} />
+            <Route path="/skills" element={<PluginsView initialTab="skills" />} />
             <Route path="/plugins" element={<PluginsView />} />
-            <Route path="/vault" element={<SettingsVaultView />} />
+            <Route path="/settings" element={<SettingsView />} />
+            <Route path="/vault" element={<SettingsView initialSection="connections" />} />
             <Route path="*" element={<ChatView />} />
           </Routes>
         </main>

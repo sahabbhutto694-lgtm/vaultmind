@@ -1,4 +1,36 @@
 // Built-in $0 browser plugins: document reader, GitHub repo reader, prompt optimizer.
+import type { PluginKey } from '../../types';
+
+export interface PluginInfo {
+  key: PluginKey;
+  name: string;
+  category: string;
+  desc: string;
+  /** Installed out of the box; the rest show an Install button in the hub. */
+  preinstalled: boolean;
+}
+
+export const PLUGIN_CATALOG: PluginInfo[] = [
+  { key: 'piiShield', name: 'Auto PII Privacy Shield', category: 'Privacy', preinstalled: true,
+    desc: 'Masks emails, IBANs, cards, phone numbers and your client names locally before sending, restores them in the reply.' },
+  { key: 'docReader', name: 'Local Document Reader (PDF/CSV/MD)', category: 'Documents', preinstalled: true,
+    desc: 'Attach .pdf, .csv, .md, .txt or .json in chat — parsed 100% in your browser, never uploaded.' },
+  { key: 'artifacts', name: 'Live Artifacts Canvas', category: 'Canvas', preinstalled: true,
+    desc: 'HTML/SVG from the model renders in a hardened sandbox that cannot reach your keys or storage.' },
+  { key: 'githubReader', name: 'GitHub Public Repo Reader', category: 'Developer', preinstalled: true,
+    desc: 'Pull a public repo README and file list into context for code questions.' },
+  { key: 'promptOptimizer', name: 'Prompt Optimizer', category: 'Writing', preinstalled: true,
+    desc: 'One click turns a rough prompt into structured instructions, locally.' },
+  { key: 'mermaid', name: 'Mermaid Diagram Renderer', category: 'Canvas', preinstalled: false,
+    desc: 'Mermaid code blocks in chat render as clean SVG flowcharts with 1-click SVG download, sanitized locally.' },
+  { key: 'chatExport', name: 'Chat to PDF/Markdown Exporter', category: 'Documents', preinstalled: false,
+    desc: 'Download the current conversation as clean Markdown or print-ready PDF from the chat header.' },
+  { key: 'structuredOutput', name: 'JSON/CSV Data Extractor', category: 'Data', preinstalled: false,
+    desc: 'Turn AI tables and lists into instant downloadable .csv or .json files, parsed on your device.' },
+];
+
+export const PREINSTALLED_PLUGINS: PluginKey[] =
+  PLUGIN_CATALOG.filter((p) => p.preinstalled).map((p) => p.key);
 
 export async function readDocumentLocally(file: File): Promise<string> {
   const name = file.name.toLowerCase();

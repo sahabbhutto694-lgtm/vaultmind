@@ -6,57 +6,111 @@ export interface ModelInfo {
   free?: boolean;
   /** rough USD per 1M tokens (input+output blended) for estimate only */
   pricePer1M?: number;
+  contextLength?: number;
+  description?: string;
+  vision?: boolean;
+  tools?: boolean;
+  reasoning?: boolean;
+  isNew?: boolean;
 }
 
-export const PROVIDERS: Record<ProviderId, { label: string; keyHint: string; models: ModelInfo[] }> = {
+export interface ProviderInfo {
+  label: string;
+  keyHint: string;
+  /** OpenAI-compatible base URL, when the provider speaks that dialect. */
+  baseUrl?: string;
+  models: ModelInfo[];
+}
+
+export const PROVIDER_ORDER: ProviderId[] = [
+  'openrouter', 'openai', 'anthropic', 'gemini', 'deepseek', 'mistral', 'groq', 'custom',
+];
+
+export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   openrouter: {
     label: 'OpenRouter',
     keyHint: 'sk-or-… (free :free models available)',
+    baseUrl: 'https://openrouter.ai/api/v1',
     models: [
-      { id: 'deepseek/deepseek-chat-v3-0324:free', label: 'DeepSeek V3 (free)', free: true, pricePer1M: 0 },
-      { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B (free)', free: true, pricePer1M: 0 },
-      { id: 'google/gemini-2.0-flash-exp:free', label: 'Gemini 2.0 Flash (free)', free: true, pricePer1M: 0 },
-      { id: 'qwen/qwen3-235b-a22b:free', label: 'Qwen3 235B (free)', free: true, pricePer1M: 0 },
-      { id: 'openai/gpt-4o-mini', label: 'GPT-4o mini', pricePer1M: 0.4 },
-      { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4', pricePer1M: 9 },
-      { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash', pricePer1M: 0.6 },
+      { id: 'deepseek/deepseek-chat-v3-0324:free', label: 'DeepSeek V3 (free)', free: true, pricePer1M: 0, contextLength: 128000, tools: true, description: 'Strong open-weight general model, free tier on OpenRouter.' },
+      { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B (free)', free: true, pricePer1M: 0, contextLength: 131000, tools: true, description: 'Meta open-weight instruct model, free tier.' },
+      { id: 'google/gemini-2.0-flash-exp:free', label: 'Gemini 2.0 Flash (free)', free: true, pricePer1M: 0, contextLength: 1000000, vision: true, tools: true, description: 'Fast multimodal Gemini with a 1M context window.' },
+      { id: 'qwen/qwen3-235b-a22b:free', label: 'Qwen3 235B (free)', free: true, pricePer1M: 0, contextLength: 131000, reasoning: true, isNew: true, description: 'Large Qwen3 mixture-of-experts with reasoning.' },
+      { id: 'openai/gpt-4o-mini', label: 'GPT-4o mini', pricePer1M: 0.4, contextLength: 128000, vision: true, tools: true, description: 'Small, fast, multimodal OpenAI model via OpenRouter.' },
+      { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4', pricePer1M: 9, contextLength: 200000, vision: true, tools: true, reasoning: true, description: 'Anthropic flagship for coding and long documents.' },
+      { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash', pricePer1M: 0.6, contextLength: 1000000, vision: true, tools: true, reasoning: true, description: 'Fast Gemini with thinking and 1M context.' },
     ],
   },
   openai: {
     label: 'OpenAI',
     keyHint: 'sk-…',
+    baseUrl: 'https://api.openai.com/v1',
     models: [
-      { id: 'gpt-4o-mini', label: 'GPT-4o mini', pricePer1M: 0.4 },
-      { id: 'gpt-4o', label: 'GPT-4o', pricePer1M: 6 },
-      { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', pricePer1M: 0.8 },
+      { id: 'gpt-4o-mini', label: 'GPT-4o mini', pricePer1M: 0.4, contextLength: 128000, vision: true, tools: true, description: 'Everyday fast multimodal model.' },
+      { id: 'gpt-4o', label: 'GPT-4o', pricePer1M: 6, contextLength: 128000, vision: true, tools: true, description: 'Flagship multimodal model.' },
+      { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini', pricePer1M: 0.8, contextLength: 1000000, vision: true, tools: true, isNew: true, description: 'Long-context coding and instruction following.' },
     ],
   },
   anthropic: {
-    label: 'Anthropic Claude',
+    label: 'Anthropic',
     keyHint: 'sk-ant-…',
     models: [
-      { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4', pricePer1M: 9 },
-      { id: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku', pricePer1M: 2.4 },
+      { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4', pricePer1M: 9, contextLength: 200000, vision: true, tools: true, reasoning: true, description: 'Best balance of speed and depth for coding and writing.' },
+      { id: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku', pricePer1M: 2.4, contextLength: 200000, vision: true, tools: true, description: 'Fast, economical Claude for high-volume work.' },
     ],
   },
   gemini: {
     label: 'Google Gemini',
     keyHint: 'AIza…',
     models: [
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', pricePer1M: 0.6 },
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', pricePer1M: 5 },
+      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', pricePer1M: 0.6, contextLength: 1000000, vision: true, tools: true, reasoning: true, description: 'Fast thinking model with 1M context.' },
+      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', pricePer1M: 5, contextLength: 1000000, vision: true, tools: true, reasoning: true, description: 'Deepest Gemini reasoning for hard problems.' },
+    ],
+  },
+  deepseek: {
+    label: 'DeepSeek',
+    keyHint: 'sk-… (platform.deepseek.com)',
+    baseUrl: 'https://api.deepseek.com/v1',
+    models: [
+      { id: 'deepseek-chat', label: 'DeepSeek Chat (V3)', pricePer1M: 0.4, contextLength: 128000, tools: true, description: 'DeepSeek general chat model, very low cost.' },
+      { id: 'deepseek-reasoner', label: 'DeepSeek Reasoner (R1)', pricePer1M: 1.2, contextLength: 128000, reasoning: true, description: 'Chain-of-thought reasoning model.' },
+    ],
+  },
+  mistral: {
+    label: 'Mistral',
+    keyHint: '… (console.mistral.ai)',
+    baseUrl: 'https://api.mistral.ai/v1',
+    models: [
+      { id: 'mistral-small-latest', label: 'Mistral Small', pricePer1M: 0.3, contextLength: 128000, tools: true, description: 'European small model, fast and economical.' },
+      { id: 'mistral-large-latest', label: 'Mistral Large', pricePer1M: 4, contextLength: 128000, tools: true, description: 'Mistral flagship for complex multilingual work.' },
+      { id: 'codestral-latest', label: 'Codestral', pricePer1M: 0.6, contextLength: 256000, tools: true, description: 'Code-specialised Mistral model.' },
+    ],
+  },
+  groq: {
+    label: 'Groq',
+    keyHint: 'gsk_…',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    models: [
+      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B (Groq)', pricePer1M: 0.7, contextLength: 131000, tools: true, description: 'Open-weight Llama at Groq inference speed.' },
+      { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant', pricePer1M: 0.1, contextLength: 131000, tools: true, description: 'Near-instant small model for quick tasks.' },
     ],
   },
   custom: {
     label: 'Custom / Ollama',
     keyHint: 'optional for local Ollama',
     models: [
-      { id: 'llama3.1', label: 'llama3.1 (Ollama)', free: true, pricePer1M: 0 },
-      { id: 'mistral', label: 'mistral (Ollama)', free: true, pricePer1M: 0 },
-      { id: 'qwen2.5', label: 'qwen2.5 (Ollama)', free: true, pricePer1M: 0 },
+      { id: 'llama3.1', label: 'llama3.1 (Ollama)', free: true, pricePer1M: 0, contextLength: 128000, description: 'Runs on your own machine via Ollama.' },
+      { id: 'mistral', label: 'mistral (Ollama)', free: true, pricePer1M: 0, contextLength: 32000, description: 'Local Mistral via Ollama.' },
+      { id: 'qwen2.5', label: 'qwen2.5 (Ollama)', free: true, pricePer1M: 0, contextLength: 128000, description: 'Local Qwen via Ollama.' },
     ],
   },
 };
+
+export function formatContext(n?: number): string {
+  if (!n) return '—';
+  if (n >= 1000000) return `${Math.round(n / 1000000)}M`;
+  return `${Math.round(n / 1000)}K`;
+}
 
 export interface StreamRequest {
   provider: ProviderId;
@@ -67,6 +121,9 @@ export interface StreamRequest {
   messages: { role: 'user' | 'assistant'; content: string }[];
   onToken: (text: string) => void;
   signal?: AbortSignal;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
 }
 
 export function estimateTokens(text: string): number {
@@ -119,19 +176,16 @@ export async function streamChat(req: StreamRequest): Promise<void> {
     ? [{ role: 'system' as const, content: system }, ...messages]
     : messages;
 
-  if (provider === 'openrouter' || provider === 'openai' || provider === 'custom') {
-    const base =
-      provider === 'openrouter'
-        ? 'https://openrouter.ai/api/v1'
-        : provider === 'openai'
-          ? 'https://api.openai.com/v1'
-          : (req.customBaseUrl || 'http://localhost:11434/v1').replace(/\/$/, '');
+  if (provider !== 'anthropic' && provider !== 'gemini') {
+    const base = provider === 'custom'
+      ? (req.customBaseUrl || 'http://localhost:11434/v1').replace(/\/$/, '')
+      : (PROVIDERS[provider].baseUrl ?? 'https://openrouter.ai/api/v1');
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ model, messages: all, stream: true }),
+      body: JSON.stringify({ model, messages: all, stream: true, temperature: req.temperature, top_p: req.topP, max_tokens: req.maxTokens }),
       signal,
     });
     await readSse(res, openAiDelta, onToken);
@@ -147,7 +201,7 @@ export async function streamChat(req: StreamRequest): Promise<void> {
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',
       },
-      body: JSON.stringify({ model, max_tokens: 4096, system, messages, stream: true }),
+      body: JSON.stringify({ model, max_tokens: req.maxTokens ?? 4096, temperature: req.temperature, top_p: req.topP, system, messages, stream: true }),
       signal,
     });
     await readSse(
@@ -169,6 +223,7 @@ export async function streamChat(req: StreamRequest): Promise<void> {
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+        generationConfig: { temperature: req.temperature, topP: req.topP, maxOutputTokens: req.maxTokens },
         contents: messages.map((m) => ({
           role: m.role === 'assistant' ? 'model' : 'user',
           parts: [{ text: m.content }],
@@ -213,6 +268,9 @@ export interface LiveModel {
   promptPer1M: number;
   completionPer1M: number;
   contextLength?: number;
+  description?: string;
+  vision?: boolean;
+  tools?: boolean;
 }
 
 export function parseOpenRouterModels(json: unknown): LiveModel[] {
@@ -220,7 +278,7 @@ export function parseOpenRouterModels(json: unknown): LiveModel[] {
   if (!Array.isArray(data)) return [];
   const out: LiveModel[] = [];
   for (const raw of data) {
-    const m = raw as { id?: string; name?: string; context_length?: number; pricing?: { prompt?: string; completion?: string } };
+    const m = raw as { id?: string; name?: string; description?: string; context_length?: number; pricing?: { prompt?: string; completion?: string }; architecture?: { modality?: string; input_modalities?: string[] }; supported_parameters?: string[] };
     if (!m.id) continue;
     const prompt = Number(m.pricing?.prompt ?? 0) * 1_000_000;
     const completion = Number(m.pricing?.completion ?? 0) * 1_000_000;
@@ -231,6 +289,9 @@ export function parseOpenRouterModels(json: unknown): LiveModel[] {
       promptPer1M: Number.isFinite(prompt) ? prompt : 0,
       completionPer1M: Number.isFinite(completion) ? completion : 0,
       contextLength: m.context_length,
+      description: m.description,
+      vision: Boolean(m.architecture?.input_modalities?.includes('image') || m.architecture?.modality?.includes('image')),
+      tools: Boolean(m.supported_parameters?.includes('tools')),
     });
   }
   return out.sort((a, b) => Number(b.free) - Number(a.free) || a.name.localeCompare(b.name));

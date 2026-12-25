@@ -15,7 +15,9 @@ await build({
       export { optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown } from './src/core/plugins/plugins.ts';
       export { parseOpenRouterModels } from './src/core/providers/providers.ts';
       export { buildSnapshot, parseSnapshot } from './src/core/share/snapshot.ts';
-      export { estimateTokens } from './src/core/providers/providers.ts';
+      export { estimateTokens, PROVIDERS, PROVIDER_ORDER, formatContext } from './src/core/providers/providers.ts';
+      export { validateMcpUrl, CURATED_MCPS } from './src/core/plugins/mcp.ts';
+      export { PLUGIN_CATALOG, PREINSTALLED_PLUGINS } from './src/core/plugins/plugins.ts';
     `,
     resolveDir: process.cwd(),
     loader: 'ts',
@@ -97,6 +99,30 @@ check('snapshot strips PII, no keys', () => {
   const txt = JSON.stringify(snap);
   assert.ok(!txt.includes('anna@acme.de') && !txt.includes('DE89'));
   assert.strictEqual(m.parseSnapshot(snap).chats.length, 1);
+});
+
+// Redesign: providers, plugins, MCP
+check('8 providers incl DeepSeek/Mistral/Groq with base URLs', () => {
+  assert.strictEqual(m.PROVIDER_ORDER.length, 8);
+  for (const id of ['deepseek', 'mistral', 'groq']) {
+    assert.ok(m.PROVIDERS[id].baseUrl.startsWith('https://'));
+    assert.ok(m.PROVIDERS[id].models.length >= 2);
+  }
+});
+check('context formatting', () => {
+  assert.strictEqual(m.formatContext(128000), '128K');
+  assert.strictEqual(m.formatContext(1000000), '1M');
+});
+check('plugin catalog 8, 5 preinstalled', () => {
+  assert.strictEqual(m.PLUGIN_CATALOG.length, 8);
+  assert.strictEqual(m.PREINSTALLED_PLUGINS.length, 5);
+});
+check('MCP url validation https/localhost only', () => {
+  assert.ok(m.validateMcpUrl('https://example.com/mcp'));
+  assert.ok(m.validateMcpUrl('http://localhost:3000/mcp'));
+  assert.throws(() => m.validateMcpUrl('http://evil.example/mcp'));
+  assert.throws(() => m.validateMcpUrl('not a url'));
+  assert.ok(m.CURATED_MCPS.length >= 3);
 });
 
 console.log(`\nALL ${passed} TESTS PASS`);

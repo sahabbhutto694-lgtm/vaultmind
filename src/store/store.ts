@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { ApiKeys, Chat, Folder, PluginState, SavedPrompt, Settings, Skill } from '../types';
+import type { ApiKeys, Chat, CustomModel, Folder, McpServer, ModelParams, PluginKey, PluginState, ProviderId, SavedPrompt, Settings, Skill } from '../types';
+import { PREINSTALLED_PLUGINS } from '../core/plugins/plugins';
 import { uid } from '../types';
 import { BUILT_IN_SKILLS } from '../core/skills/skills';
 import { kvGet, kvSet, kvClear } from '../core/storage/db';
@@ -59,6 +60,15 @@ interface State extends Persisted {
   addCustomSkill: (skill: Skill) => void;
   deleteCustomSkill: (id: string) => void;
   setPlugin: (key: keyof PluginState, value: boolean) => void;
+  installPlugin: (key: PluginKey) => void;
+  uninstallPlugin: (key: PluginKey) => void;
+  toggleModelEnabled: (key: string) => void;
+  setModelParams: (key: string, params: ModelParams) => void;
+  addCustomModel: (m: CustomModel) => void;
+  removeCustomModel: (provider: ProviderId, id: string) => void;
+  addMcpServer: (m: Omit<McpServer, 'id'>) => void;
+  updateMcpServer: (id: string, patch: Partial<McpServer>) => void;
+  removeMcpServer: (id: string) => void;
   setSettings: (patch: Partial<Settings>) => void;
   setApiKey: (provider: keyof ApiKeys, key: string) => Promise<void>;
   setVaultPassphrase: (pass: string) => Promise<void>;
@@ -79,6 +89,17 @@ const defaultSettings: Settings = {
   currency: 'EUR',
   customPiiTerms: '',
   customModels: {},
+  temperature: 0.7,
+  topP: 1,
+  maxTokens: 4096,
+  systemPrompt: '',
+  modelParams: {},
+  disabledModels: [],
+  customModelList: [],
+  installedPlugins: [...PREINSTALLED_PLUGINS],
+  mcpServers: [],
+  density: 'comfortable',
+  optimizerPrompt: '',
 };
 
 const defaultPlugins: PluginState = {
@@ -87,8 +108,8 @@ const defaultPlugins: PluginState = {
   artifacts: true,
   githubReader: true,
   promptOptimizer: true,
-  mermaid: true,
-  chatExport: true,
+  mermaid: false,
+  chatExport: false,
   structuredOutput: false,
 };
 
@@ -134,7 +155,16 @@ export const useStore = create<State>((set, get) => {
           activeSkillId: saved.activeSkillId ?? null,
           prompts: saved.prompts ?? [],
           plugins: { ...defaultPlugins, ...(saved.plugins ?? {}) },
-          settings: { ...defaultSettings, ...(saved.settings ?? {}) },
+          settings: {
+            ...defaultSettings, ...(saved.settings ?? {}),
+            // Migration: pre-hub saves had every plugin available; keep the
+            // extra three installed if they were switched on.
+            installedPlugins: saved.settings?.installedPlugins ?? [
+              ...PREINSTALLED_PLUGINS,
+              ...(['mermaid', 'chatExport', 'structuredOutput'] as PluginKey[])
+                .filter((k) => saved.plugins?.[k]),
+            ],
+          },
           encryptedKeys: saved.encryptedKeys ?? null,
           apiKeys: saved.encryptedKeys ? {} : (saved.plainKeys ?? {}),
           vaultLocked: Boolean(saved.encryptedKeys),
@@ -196,6 +226,55 @@ export const useStore = create<State>((set, get) => {
         activeSkillId: get().activeSkillId === id ? null : get().activeSkillId,
       }),
     setPlugin: (key, value) => mutate({ plugins: { ...get().plugins, [key]: value } }),
+    installPlugin: (key) => {
+      const s = get();
+      mutate({
+        settings: { ...s.settings, installedPlugins: [...new Set([...s.settings.installedPlugins, key])] },
+        plugins: { ...s.plugins, [key]: true },
+      });
+    },
+    uninstallPlugin: (key) => {
+      const s = get();
+      mutate({
+        settings: { ...s.settings, installedPlugins: s.settings.installedPlugins.filter((k) => k !== key) },
+        plugins: { ...s.plugins, [key]: false },
+      });
+    },
+    toggleModelEnabled: (key) => {
+      const s = get();
+      const off = s.settings.disabledModels.includes(key);
+      mutate({ settings: { ...s.settings, disabledModels: off
+        ? s.settings.disabledModels.filter((k) => k !== key)
+        : [...s.settings.disabledModels, key] } });
+    },
+    setModelParams: (key, params) => {
+      const s = get();
+      mutate({ settings: { ...s.settings, modelParams: { ...s.settings.modelParams, [key]: params } } });
+    },
+    addCustomModel: (m) => {
+      const s = get();
+      const list = s.settings.customModelList.filter((x) => !(x.provider === m.provider && x.id === m.id));
+      mutate({ settings: { ...s.settings, customModelList: [...list, m],
+        disabledModels: s.settings.disabledModels.filter((k) => k !== `${m.provider}:${m.id}`) } });
+    },
+    removeCustomModel: (provider, id) => {
+      const s = get();
+      mutate({ settings: { ...s.settings,
+        customModelList: s.settings.customModelList.filter((x) => !(x.provider === provider && x.id === id)) } });
+    },
+    addMcpServer: (m) => {
+      const s = get();
+      mutate({ settings: { ...s.settings, mcpServers: [...s.settings.mcpServers, { ...m, id: uid() }] } });
+    },
+    updateMcpServer: (id, patch) => {
+      const s = get();
+      mutate({ settings: { ...s.settings,
+        mcpServers: s.settings.mcpServers.map((x) => (x.id === id ? { ...x, ...patch } : x)) } });
+    },
+    removeMcpServer: (id) => {
+      const s = get();
+      mutate({ settings: { ...s.settings, mcpServers: s.settings.mcpServers.filter((x) => x.id !== id) } });
+    },
     setSettings: (patch) => mutate({ settings: { ...get().settings, ...patch } }),
 
     setApiKey: async (provider, key) => {
@@ -292,6 +371,8 @@ export const useStore = create<State>((set, get) => {
       set({
         chats: [], folders: [], customSkills: [], prompts: [], apiKeys: {},
         encryptedKeys: null, vaultPassphrase: null, vaultLocked: false, activeChatId: null,
+        settings: defaultSettings, plugins: defaultPlugins,
+        enabledSkillIds: BUILT_IN_SKILLS.map((x) => x.id), activeSkillId: null,
       });
     },
   };

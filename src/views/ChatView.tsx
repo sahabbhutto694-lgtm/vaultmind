@@ -36,8 +36,8 @@ export default function ChatView() {
   const showOnboarding = !s.settings.demoMode && !hasKey && (chat?.messages.length ?? 0) === 0;
 
   const systemPrompt = useMemo(
-    () => [skill?.instructions, folder?.instructions].filter(Boolean).join('\n\n'),
-    [skill, folder],
+    () => [s.settings.systemPrompt, skill?.instructions, folder?.instructions].filter(Boolean).join('\n\n'),
+    [skill, folder, s.settings.systemPrompt],
   );
 
   async function onFile(file: File) {
@@ -116,6 +116,9 @@ export default function ChatView() {
           customBaseUrl: s.settings.customBaseUrl,
           system: systemPrompt,
           messages: [...history, { role: 'user', content: promptForModel }],
+          temperature: (s.settings.modelParams[`${s.settings.provider}:${s.settings.model}`]?.temperature ?? s.settings.temperature),
+          topP: (s.settings.modelParams[`${s.settings.provider}:${s.settings.model}`]?.topP ?? s.settings.topP),
+          maxTokens: (s.settings.modelParams[`${s.settings.provider}:${s.settings.model}`]?.maxTokens ?? s.settings.maxTokens),
           onToken,
           signal: abortRef.current.signal,
         });
@@ -139,7 +142,7 @@ export default function ChatView() {
         state.updateChat(chatId!, {
           messages: c.messages.map((m) =>
             m.id === assistantMsg.id
-              ? { ...m, content: (m.content ? m.content + '\n\n' : '') + `**Error:** ${msg}\n\nCheck your API key in the API Vault, or switch on Demo Mode.` }
+              ? { ...m, content: (m.content ? m.content + '\n\n' : '') + `**Error:** ${msg}\n\nCheck your API key in Models → API Keys, or switch on Demo Mode.` }
               : m),
         });
       }
@@ -191,7 +194,7 @@ export default function ChatView() {
             </p>
             <ol className="mt-5 space-y-3 text-sm">
               <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cobalt font-mono text-xs text-white">1</span>
-                Paste a free OpenRouter key (25+ <span className="font-mono">:free</span> models) or any provider key in the API Vault.</li>
+                Paste a free OpenRouter key (25+ <span className="font-mono">:free</span> models) or any provider key in Models → API Keys.</li>
               <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cobalt font-mono text-xs text-white">2</span>
                 Pick a niche skill from the Skills Hub — YouTube, design, coding, SEO, freelance &amp; GDPR.</li>
               <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cobalt font-mono text-xs text-white">3</span>
@@ -201,11 +204,11 @@ export default function ChatView() {
               <button className={btnPrimary} onClick={() => { s.setSettings({ demoMode: true }); s.toast('Demo Mode on — send any message.'); }}>
                 <Play size={16} strokeWidth={1.75} /> Try Demo Mode
               </button>
-              <button className={btnGhost} onClick={() => navigate('/vault')}>
-                <KeyRound size={16} strokeWidth={1.75} /> Open API Vault
+              <button className={btnGhost} onClick={() => navigate('/models')}>
+                <KeyRound size={16} strokeWidth={1.75} /> Open Models & Keys
               </button>
-              <button className={btnGhost} onClick={() => navigate('/skills')}>
-                <Blocks size={16} strokeWidth={1.75} /> Browse Skills
+              <button className={btnGhost} onClick={() => navigate('/plugins')}>
+                <Blocks size={16} strokeWidth={1.75} /> Browse Plugins & Skills
               </button>
             </div>
           </div>
@@ -214,7 +217,7 @@ export default function ChatView() {
         {chat?.messages.map((m) => {
           const artifact = m.role === 'assistant' && s.plugins.artifacts ? extractArtifact(m.content) : null;
           return (
-            <div key={m.id} className={`mb-5 ${m.role === 'user' ? 'flex justify-end' : ''}`}>
+            <div key={m.id} className={`${s.settings.density === 'compact' ? 'mb-2' : 'mb-5'} ${m.role === 'user' ? 'flex justify-end' : ''}`}>
               <div className={m.role === 'user'
                 ? 'max-w-[85%] rounded-2xl rounded-br-md bg-cobalt px-4 py-3 text-white'
                 : 'max-w-full rounded-2xl border border-line bg-white px-4 py-3 shadow-soft dark:border-white/10 dark:bg-elevated'}>
@@ -316,7 +319,7 @@ export default function ChatView() {
             )}
             {s.plugins.promptOptimizer && (
               <button
-                onClick={() => setInput((v) => optimizePrompt(v))}
+                onClick={() => setInput((v) => (s.settings.optimizerPrompt ? s.settings.optimizerPrompt + '\n\n' : '') + optimizePrompt(v))}
                 className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface"
               >
                 <Wand2 size={14} strokeWidth={1.75} /> Optimize prompt
@@ -332,7 +335,7 @@ export default function ChatView() {
             <div className="relative ml-auto">
               <button
                 onClick={() => setModelOpen((v) => !v)}
-                className="inline-flex max-w-[180px] items-center gap-1 rounded-full bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-sub hover:bg-line/60 dark:bg-surface dark:text-slate-400 sm:max-w-[240px]"
+                className="inline-flex max-w-[200px] items-center gap-1 rounded-full bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-sub hover:bg-line/60 dark:bg-surface dark:text-slate-400 "
                 title={`${PROVIDERS[s.settings.provider].label} · ${s.settings.demoMode ? 'demo' : s.settings.model}`}
               >
                 <span className="truncate">{PROVIDERS[s.settings.provider].label} · {s.settings.demoMode ? 'demo' : s.settings.model}</span>

@@ -168,3 +168,20 @@ export const btnPrimary =
 export const btnGhost =
   'inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-white px-4 py-2.5 text-sm font-medium hover:bg-canvas dark:border-white/10 dark:bg-surface dark:hover:bg-elevated';
 export const labelCls = 'mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-sub dark:text-slate-400';
+
+/** Accessible ON/OFF switch used across Models / Plugins / Settings. */
+export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      role="switch" aria-checked={on} aria-label={label}
+      onClick={(e) => { e.stopPropagation(); onChange(!on); }}
+      className={`h-6 w-11 shrink-0 rounded-full p-0.5 transition-colors ${on ? 'bg-emerald2' : 'bg-line dark:bg-white/15'}`}
+    >
+      <span className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : ''}`} />
+    </button>
+  );
+}
+
+export function StatusDot({ on }: { on: boolean }) {
+  return <span className={`h-2 w-2 shrink-0 rounded-full ${on ? 'bg-emerald2' : 'bg-slate-300 dark:bg-slate-600'}`} />;
+}

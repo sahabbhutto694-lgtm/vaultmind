@@ -1,4 +1,6 @@
-export type ProviderId = 'openrouter' | 'openai' | 'anthropic' | 'gemini' | 'custom';
+export type ProviderId =
+  | 'openrouter' | 'openai' | 'anthropic' | 'gemini'
+  | 'deepseek' | 'mistral' | 'groq' | 'custom';
 
 export interface ChatMessage {
   id: string;
@@ -52,6 +54,29 @@ export interface PluginState {
   structuredOutput: boolean;
 }
 
+export type PluginKey = keyof PluginState;
+
+export interface ModelParams {
+  temperature: number;
+  topP: number;
+  maxTokens: number;
+}
+
+export interface CustomModel {
+  provider: ProviderId;
+  id: string;
+  label: string;
+}
+
+export interface McpServer {
+  id: string;
+  name: string;
+  url: string;
+  description: string;
+  enabled: boolean;
+  curated?: boolean;
+}
+
 export interface Settings {
   provider: ProviderId;
   model: string;
@@ -60,6 +85,24 @@ export interface Settings {
   currency: 'EUR' | 'USD';
   customPiiTerms: string;
   customModels: Partial<Record<ProviderId, string>>;
+  /** Global generation defaults (Models → Global Settings). */
+  temperature: number;
+  topP: number;
+  maxTokens: number;
+  systemPrompt: string;
+  /** Per-model parameter overrides, key = `${provider}:${modelId}`. */
+  modelParams: Record<string, ModelParams>;
+  /** Model keys (`provider:modelId`) switched OFF in the Models view. */
+  disabledModels: string[];
+  /** User-added models shown in the catalogue. */
+  customModelList: CustomModel[];
+  /** Installed plugin keys; PluginState holds their on/off state. */
+  installedPlugins: PluginKey[];
+  /** Connected MCP endpoints (remote HTTP/SSE or localhost bridges). */
+  mcpServers: McpServer[];
+  density: 'comfortable' | 'compact';
+  /** Extra instruction prepended by the Prompt Optimizer. */
+  optimizerPrompt: string;
 }
 
 export type ApiKeys = Partial<Record<ProviderId, string>>;

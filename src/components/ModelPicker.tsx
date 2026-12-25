@@ -60,11 +60,20 @@ export default function ModelPicker({ compact = false, onPick }: { compact?: boo
           <label className={labelCls}>Model</label>
           <select className={inputCls} value={s.settings.model}
             onChange={(e) => s.setSettings({ model: e.target.value })}>
-            {!PROVIDERS[s.settings.provider].models.some((m) => m.id === s.settings.model) && (
+            {!PROVIDERS[s.settings.provider].models.some((m) => m.id === s.settings.model) &&
+              !s.settings.customModelList.some((m) => m.provider === s.settings.provider && m.id === s.settings.model) && (
               <option value={s.settings.model}>{s.settings.model}</option>
             )}
-            {PROVIDERS[s.settings.provider].models.map((m) => (
+            {PROVIDERS[s.settings.provider].models
+              .filter((m) => !s.settings.disabledModels.includes(`${s.settings.provider}:${m.id}`) || m.id === s.settings.model)
+              .map((m) => (
               <option key={m.id} value={m.id}>{m.label}{m.free ? ' — $0' : ''}</option>
+            ))}
+            {s.settings.customModelList
+              .filter((m) => m.provider === s.settings.provider &&
+                (!s.settings.disabledModels.includes(`${m.provider}:${m.id}`) || m.id === s.settings.model))
+              .map((m) => (
+              <option key={m.id} value={m.id}>{m.label} (custom)</option>
             ))}
           </select>
         </div>
@@ -77,6 +86,7 @@ export default function ModelPicker({ compact = false, onPick }: { compact?: boo
             placeholder="Type any newly released model ID…" />
           <button className={btnGhost} disabled={!customId.trim()} onClick={() => {
             const id = customId.trim();
+            s.addCustomModel({ provider: s.settings.provider, id, label: id });
             s.setSettings({
               model: id,
               customModels: { ...s.settings.customModels, [s.settings.provider]: id },

@@ -33,11 +33,11 @@ const checks = {
   'app shell': html.includes('VaultMind'),
   'onboarding demo': html.includes('Try Demo Mode'),
   'pii shield toggle': html.includes('PII Shield'),
-  'sidebar nav': html.includes('Skills Hub') && html.includes('API Vault'),
+  'sidebar nav': html.includes('Models') && html.includes('Plugins') && html.includes('Settings'),
   'privacy badge': html.includes('100% Local'),
   'pro pill': html.includes('Pro €29'),
   'share button': html.includes('Share'),
-  'model pill truncate': html.includes('max-w-[180px]'),
+  'model pill truncate': html.includes('max-w-[200px]'),
 };
 for (const [k, v] of Object.entries(checks)) console.log(k + ':', v);
 if (Object.values(checks).some((v) => !v)) process.exit(1);

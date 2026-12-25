@@ -8,16 +8,25 @@ browser to the provider you choose.
 ## Features
 
 - **Multi-model BYOK chat (streaming)** — OpenRouter (including `:free` models),
-  OpenAI, Anthropic Claude, Google Gemini, and any OpenAI-compatible endpoint
-  (e.g. local Ollama). Live token + cost estimate under each reply.
+  OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Mistral, Groq, and any
+  OpenAI-compatible endpoint (e.g. local Ollama). Live token + cost estimate.
+- **Models workspace (`#/models`)** — master-detail catalogue with provider
+  list, search + `:free` filter, per-model inspector (context, pricing,
+  capabilities, temperature/top-P/max-token sliders), live OpenRouter model
+  fetching, custom model IDs, API Keys and Global Settings sub-tabs.
 - **Demo Mode** — simulated streaming, artifacts and PII demo with no key.
 - **Side-by-side compare** — one prompt to 2–3 models at once.
-- **Niche Skills Hub** — 15 built-in skills (Video & YouTube, Design, Coding,
-  SEO & Marketing, Freelance & GDPR), custom skills, and a safe GitHub
-  `SKILL.md` importer with a review-before-enable step.
-- **5 browser plugins** — Auto PII Privacy Shield (2-way mask/restore),
-  local document reader (PDF/CSV/MD/TXT/JSON), sandboxed Live Artifacts,
-  GitHub public repo reader, prompt optimizer.
+- **Plugins Hub (`#/plugins`)** — one store + installed sidebar for
+  **Plugins** (8 built-in: PII Shield, document reader, sandboxed Artifacts,
+  GitHub repo reader, prompt optimizer, Mermaid diagrams, chat export,
+  JSON/CSV extractor; 5 pre-installed), **MCPs** (curated + custom remote
+  HTTP/SSE or localhost endpoints with connection probe and safety warnings),
+  and **Skills** (25 niche skills, custom skills, safe GitHub `SKILL.md`
+  importer with review-before-enable). Clear Install vs Installed ✓ states.
+- **Settings (`#/settings`)** — grouped Account & Data (storage, encrypted
+  backup, delete-all), Connections & API Vault, Share Workspace, Pro,
+  Preferences (currency, appearance, density, PII), Shortcuts, MCP manager
+  and Internal Prompts.
 - **Workspace** — project folders with system instructions, saved prompt
   library, encrypted JSON backup export/import, Pro €29-once modal
   (checkout not connected in this build).
