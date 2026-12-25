@@ -188,7 +188,9 @@ export interface StreamRequest {
   maxTokens?: number;
   /** Chat only: on OpenRouter :free 429, retry once via openrouter/free. */
   autoFallbackFreeRouter?: boolean;
-  onAutoFallback?: (note: string) => void;
+  /** Chat only: on Gemini 404/429, refresh live models + retry once. */
+  autoFallbackGemini?: boolean;
+  onAutoFallback?: (note: string, model?: string) => void;
 }
 
 export const FREE_ROUTER_MODEL = 'openrouter/free';
@@ -201,6 +203,31 @@ export class ProviderHttpError extends Error {
 
 export function shouldAutoFallback(provider: ProviderId, model: string, status: number): boolean {
   return provider === 'openrouter' && status === 429 && model.endsWith(':free') && model !== FREE_ROUTER_MODEL;
+}
+
+/** Gemini dead-end statuses worth one seamless retry on another model. */
+export function shouldGeminiAutoRetry(status: number): boolean {
+  return status === 404 || status === 429;
+}
+
+/** Next active Gemini flash-lite/flash model, never the failed one. */
+export function nextGeminiModel(models: ModelInfo[], current: string): ModelInfo | null {
+  const pool = models.filter((m) => m.id !== current);
+  return pool.find((m) => /flash-lite/i.test(m.id) && !/preview|exp/i.test(m.id))
+    ?? pool.find((m) => /flash/i.test(m.id) && !/preview|exp/i.test(m.id))
+    ?? pool.find((m) => /flash/i.test(m.id))
+    ?? null;
+}
+
+/** Plain-English inline error for the connect modal (key never echoed). */
+export function connectErrorMessage(provider: ProviderId, status: number): string {
+  const name = PROVIDERS[provider].label;
+  if (status === 401 || status === 403) {
+    return `That ${name} key was rejected. Check you pasted the whole key, or get a new one with the link below.`;
+  }
+  if (status === 429) return `${name} is rate-limiting right now. Wait a moment and try again.`;
+  if (status === 0) return `Could not reach ${name} to verify the key. Check your connection and try again.`;
+  return `${name} could not verify that key (error ${status}). Check the key and try again.`;
 }
 
 export function estimateTokens(text: string): number {
@@ -393,34 +420,50 @@ export async function streamChat(req: StreamRequest): Promise<void> {
   // Google Gemini, native API directly from the browser (no VaultMind
   // server in between). generateContent with the key in the query string,
   // models/ prefix stripped; text + image/PDF/audio/video inlineData parts.
-  const res = await fetch(geminiGenerateContentUrl(model, apiKey), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: system ? { parts: [{ text: system }] } : undefined,
-      generationConfig: { temperature: req.temperature, topP: req.topP, maxOutputTokens: req.maxTokens },
-      contents: messages.map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: toGeminiParts(m),
-      })),
-    }),
-    signal,
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => '');
-    throw new ProviderHttpError(res.status, formatProviderError(res.status, body));
-  }
-  const json = (await res.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
-    promptFeedback?: { blockReason?: string };
+  const geminiAttempt = async (attemptModel: string) => {
+    const res = await fetch(geminiGenerateContentUrl(attemptModel, apiKey), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+        generationConfig: { temperature: req.temperature, topP: req.topP, maxOutputTokens: req.maxTokens },
+        contents: messages.map((m) => ({
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts: toGeminiParts(m),
+        })),
+      }),
+      signal,
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new ProviderHttpError(res.status, formatProviderError(res.status, body));
+    }
+    const json = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      promptFeedback?: { blockReason?: string };
+    };
+    const text = json.candidates?.[0]?.content?.parts?.map((x) => x.text ?? '').join('') ?? '';
+    if (text) onToken(text);
+    else if (json.promptFeedback?.blockReason) {
+      throw new Error(`Gemini blocked this prompt (${json.promptFeedback.blockReason}). Try rephrasing.`);
+    }
   };
-  const text = json.candidates?.[0]?.content?.parts?.map((x) => x.text ?? '').join('') ?? '';
-  if (text) onToken(text);
-  else if (json.promptFeedback?.blockReason) {
-    throw new Error(`Gemini blocked this prompt (${json.promptFeedback.blockReason}). Try rephrasing.`);
+  try {
+    await geminiAttempt(model);
+  } catch (e) {
+    const status = e instanceof ProviderHttpError ? e.status : 0;
+    if (!req.autoFallbackGemini || !shouldGeminiAutoRetry(status)) throw e;
+    // Retired (404) or rate-limited (429): refresh the live list, pick the
+    // next active flash-lite/flash model and retry once, seamlessly.
+    let next: ModelInfo | null = null;
+    try {
+      next = nextGeminiModel(await fetchLiveModelsForProvider('gemini', apiKey), model);
+    } catch { /* refresh failed — surface the original error below */ }
+    if (!next) throw e;
+    req.onAutoFallback?.(`Auto-switched to ${next.id}`, next.id);
+    await geminiAttempt(next.id);
   }
 }
-
 // ---- Demo mode: realistic simulated streaming, zero network ----
 export async function streamDemo(
   prompt: string,
@@ -628,4 +671,26 @@ export async function fetchLiveModelsForProvider(
   const json = await modelsFetch(`${base}/models`,
     key ? { Authorization: `Bearer ${key}` } : {});
   return parseOpenAiCompatibleModels(provider, json);
+}
+
+/**
+ * Live-verify a pasted key BEFORE saving it: loads the provider's active
+ * chat models with that key and throws ProviderHttpError when the key is
+ * rejected (401/403). OpenRouter's /models list is public, so its key is
+ * checked against /auth/key as well. Returns the live model list.
+ */
+export async function verifyApiKey(
+  provider: ProviderId, apiKey: string, customBaseUrl?: string,
+): Promise<ModelInfo[]> {
+  const key = apiKey.trim();
+  if (provider === 'openrouter' && key) {
+    const res = await fetch('https://openrouter.ai/api/v1/auth/key', {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      throw new ProviderHttpError(res.status, formatProviderError(res.status, body));
+    }
+  }
+  return fetchLiveModelsForProvider(provider, key, customBaseUrl);
 }

@@ -20,7 +20,7 @@ await build({
       export { PLUGIN_CATALOG, PREINSTALLED_PLUGINS, attachmentKind, formatBytes } from './src/core/plugins/plugins.ts';
       export { toHistory, toOpenAiContent, toAnthropicContent, toGeminiParts, isFreeModel, formatCost, estimateCostEur, isNonChatModel } from './src/core/providers/providers.ts';
       export { autoSwitchPatch, defaultModelFor } from './src/store/store.ts';
-      export { looksLikeApiKey, isValidModelId, sanitizeModelId, geminiGenerateContentUrl, geminiKeyWarning, GEMINI_KEY_WARNING, API_KEY_AS_MODEL_MESSAGE, parseGeminiModels, parseOpenAiCompatibleModels, bestLiveModel, isRetiredModelError, GEMINI_DEFAULT_MODEL } from './src/core/providers/providers.ts';
+      export { looksLikeApiKey, isValidModelId, sanitizeModelId, geminiGenerateContentUrl, geminiKeyWarning, GEMINI_KEY_WARNING, API_KEY_AS_MODEL_MESSAGE, parseGeminiModels, parseOpenAiCompatibleModels, bestLiveModel, isRetiredModelError, GEMINI_DEFAULT_MODEL, shouldGeminiAutoRetry, nextGeminiModel, connectErrorMessage } from './src/core/providers/providers.ts';
     `,
     resolveDir: process.cwd(),
     loader: 'ts',
@@ -296,5 +296,24 @@ check('retired model 404 detection', () => {
   assert.strictEqual(m.isRetiredModelError(404, 'models/gemini-x not found'), true);
   assert.strictEqual(m.isRetiredModelError(429, 'not found'), false);
   assert.strictEqual(m.isRetiredModelError(404, 'bad request'), false);
+});
+check('gemini 404/429 auto-retry + next flash model', () => {
+  assert.strictEqual(m.shouldGeminiAutoRetry(404), true);
+  assert.strictEqual(m.shouldGeminiAutoRetry(429), true);
+  assert.strictEqual(m.shouldGeminiAutoRetry(401), false);
+  const rows = [
+    { id: 'gemini-3.5-flash-lite', label: 'Lite' },
+    { id: 'gemini-3.5-flash', label: 'Flash' },
+    { id: 'gemini-3.5-pro', label: 'Pro' },
+  ];
+  assert.strictEqual(m.nextGeminiModel(rows, 'gemini-3.5-flash-lite').id, 'gemini-3.5-flash');
+  assert.strictEqual(m.nextGeminiModel(rows, 'gemini-3.5-flash').id, 'gemini-3.5-flash-lite');
+  assert.strictEqual(m.nextGeminiModel([{ id: 'gemini-3.5-pro', label: 'P' }], 'gemini-3.5-pro'), null);
+});
+check('connect modal plain-English key errors', () => {
+  assert.ok(m.connectErrorMessage('gemini', 401).includes('rejected'));
+  assert.ok(m.connectErrorMessage('openrouter', 403).includes('rejected'));
+  assert.ok(m.connectErrorMessage('openai', 0).includes('Could not reach'));
+  assert.ok(!m.connectErrorMessage('gemini', 401).includes('AIza'));
 });
 console.log(`\nALL ${passed} TESTS PASS`);

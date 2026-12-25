@@ -2,11 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Send, ShieldCheck, ShieldOff, Paperclip, Sparkles, Square, Play, KeyRound,
-  Blocks, Eye, FileText, X, Wand2, ChevronDown, FileDown, Table2, Printer, Music, Film, File,
-} from 'lucide-react';
+  Blocks, Eye, FileText, X, Wand2, ChevronDown, FileDown, Table2, Printer, Music, Film, File, Loader2 } from 'lucide-react';
 import { useStore, allSkills } from '../store/store';
 import { SafeMarkdown, btnPrimary, btnGhost } from '../components/ui';
-import { PROVIDERS, geminiKeyWarning, streamChat, streamDemo, estimateTokens, estimateCostEur, toHistory, formatCost, ProviderHttpError, isRetiredModelError, bestLiveModel, type MessagePart } from '../core/providers/providers';
+import { PROVIDERS, geminiKeyWarning, streamChat, streamDemo, estimateTokens, estimateCostEur, toHistory, formatCost, ProviderHttpError, isRetiredModelError, bestLiveModel, verifyApiKey, connectErrorMessage, type MessagePart } from '../core/providers/providers';
 import { maskPii, restorePii } from '../core/pii/pii';
 import { readDocumentLocally, optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown, downloadText, attachmentKind, formatBytes, fileToBase64, type AttachmentKind } from '../core/plugins/plugins';
 import ModelPicker from '../components/ModelPicker';
@@ -70,6 +69,7 @@ export default function ChatView() {
   const [bannerFlash, setBannerFlash] = useState(false);
   const [inlineKey, setInlineKey] = useState('');
   const [savingKey, setSavingKey] = useState(false);
+  const [inlineKeyError, setInlineKeyError] = useState('');
   const bannerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -90,18 +90,25 @@ export default function ChatView() {
     ?? PROVIDERS[s.settings.provider].models
       .find((m) => m.id === s.settings.model)?.label ?? s.settings.model;
 
-  useEffect(() => { setInlineKey(''); }, [s.settings.provider]);
+  useEffect(() => { setInlineKey(''); setInlineKeyError(''); }, [s.settings.provider]);
 
   async function saveInlineKey() {
     const key = inlineKey.trim();
     if (!key || savingKey) return;
+    const provider = s.settings.provider;
+    const formatWarning = provider === 'gemini' ? geminiKeyWarning(key) : null;
+    if (formatWarning) { setInlineKeyError(formatWarning); return; }
     setSavingKey(true);
+    setInlineKeyError('');
     try {
-      // Saves straight to the vault for the selected provider; the banner
-      // hides immediately and the exact selected model is ready to chat.
-      await s.setApiKey(s.settings.provider, key, { discover: 'now', preferredModel: s.settings.model });
+      // Live-verify before saving: a rejected key is never stored and the
+      // banner stays with a plain-English error.
+      await verifyApiKey(provider, key, s.settings.customBaseUrl);
+      await s.setApiKey(provider, key, { discover: 'now', preferredModel: s.settings.model });
       setInlineKey('');
-      s.toast(`${PROVIDERS[s.settings.provider].label} connected — chat live with ${selectedModelLabel}.`);
+      s.toast(`${PROVIDERS[provider].label} connected — chat live with ${selectedModelLabel}.`);
+    } catch (e) {
+      setInlineKeyError(connectErrorMessage(provider, e instanceof ProviderHttpError ? e.status : 0));
     } finally {
       setSavingKey(false);
     }
@@ -257,11 +264,13 @@ export default function ChatView() {
           maxTokens: (s.settings.modelParams[`${s.settings.provider}:${s.settings.model}`]?.maxTokens ?? s.settings.maxTokens),
           onToken,
           autoFallbackFreeRouter: true,
-          onAutoFallback: (note) => {
+          autoFallbackGemini: true,
+          onAutoFallback: (note, switchedModel) => {
             const state = useStore.getState();
             const c = state.chats.find((x) => x.id === chatId);
             if (c) state.updateChat(chatId!, {
-              messages: c.messages.map((m) => m.id === assistantMsg.id ? { ...m, note, model: 'openrouter/free' } : m),
+              messages: c.messages.map((m) => m.id === assistantMsg.id
+                ? { ...m, note, model: switchedModel ?? 'openrouter/free' } : m),
             });
           },
           signal: abortRef.current.signal,
@@ -470,10 +479,12 @@ export default function ChatView() {
                 className="min-w-[220px] flex-1 rounded-xl border border-amber-300/80 bg-white px-3 py-2 font-mono text-sm outline-none focus:border-cobalt dark:border-amber-500/40 dark:bg-elevated"
                 placeholder={KEY_PLACEHOLDERS[s.settings.provider] ?? `Paste ${PROVIDERS[s.settings.provider].label} API key`}
                 value={inlineKey}
-                onChange={(e) => setInlineKey(e.target.value)}
+                onChange={(e) => { setInlineKey(e.target.value); setInlineKeyError(''); }}
               />
               <button type="submit" className={`${btnPrimary} shrink-0 whitespace-nowrap`} disabled={!inlineKey.trim() || savingKey}>
-                <KeyRound size={15} strokeWidth={1.75} /> Save &amp; Chat
+                {savingKey
+                  ? <><Loader2 size={15} strokeWidth={2} className="animate-spin" /> Connecting &amp; loading live models...</>
+                  : <><KeyRound size={15} strokeWidth={1.75} /> Save &amp; Chat</>}
               </button>
               {KEY_LINKS[s.settings.provider] && (
                 <a className={`${btnGhost} shrink-0 whitespace-nowrap`} href={KEY_LINKS[s.settings.provider]!.url} target="_blank" rel="noopener noreferrer">
@@ -481,9 +492,9 @@ export default function ChatView() {
                 </a>
               )}
             </form>
-            {s.settings.provider === 'gemini' && geminiKeyWarning(inlineKey) && (
+            {(inlineKeyError || (s.settings.provider === 'gemini' && geminiKeyWarning(inlineKey))) && (
               <p role="alert" className="mt-2 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
-                {geminiKeyWarning(inlineKey)}
+                {inlineKeyError || geminiKeyWarning(inlineKey)}
               </p>
             )}
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">

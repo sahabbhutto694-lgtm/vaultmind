@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, KeyRound, X } from 'lucide-react';
+import { Check, KeyRound, Loader2, X } from 'lucide-react';
 import { useStore } from '../store/store';
-import { PROVIDERS, PROVIDER_ORDER, geminiKeyWarning, bestLiveModel } from '../core/providers/providers';
+import { PROVIDERS, PROVIDER_ORDER, geminiKeyWarning, bestLiveModel, verifyApiKey, connectErrorMessage, ProviderHttpError } from '../core/providers/providers';
 import { btnPrimary, btnGhost, inputCls } from './ui';
 import { ModelLogo, ProviderLogo } from './logos';
 import type { ProviderId } from '../types';
@@ -43,6 +43,7 @@ export default function ModelPicker({ onPick, onFocusInput }: {
   const [pending, setPending] = useState<Pending | null>(null);
   const [key, setKey] = useState('');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const keyRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (pending) keyRef.current?.focus(); }, [pending]);
@@ -57,25 +58,32 @@ export default function ModelPicker({ onPick, onFocusInput }: {
 
   function clickModel(provider: ProviderId, model: string, label: string) {
     if (hasKey(provider)) select(provider, model);
-    else { setKey(''); setPending({ provider, model, label }); }
+    else { setKey(''); setError(''); setPending({ provider, model, label }); }
   }
 
   async function connect() {
     if (!pending || !key.trim() || saving) return;
+    const { provider, model, label } = pending;
+    // Wrong-format token (e.g. AQ. for Gemini): keep the modal open.
+    const formatWarning = provider === 'gemini' ? geminiKeyWarning(key) : null;
+    if (formatWarning) { setError(formatWarning); return; }
     setSaving(true);
+    setError('');
     try {
-      const { provider, model, label } = pending;
-      // Connect & Use: save key, auto-fetch live models, keep the clicked
-      // model if it is still active, otherwise switch to the best live one.
+      // Live-verify first: a rejected key never gets saved and the modal
+      // stays open with a plain-English error under the input.
+      const live = await verifyApiKey(provider, key.trim(), s.settings.customBaseUrl);
       await s.setApiKey(provider, key.trim(), { discover: 'now', preferredModel: model });
       setPending(null);
       setKey('');
-      const live = useStore.getState().discoveredModels[provider] ?? [];
       const chosen = !live.length || live.some((m) => m.id === model)
         ? { id: model, label }
         : (bestLiveModel(provider, live) ?? { id: model, label });
       select(provider, chosen.id);
       s.toast(`${PROVIDERS[provider].label} connected — chat live with ${chosen.label}.`);
+    } catch (e) {
+      const status = e instanceof ProviderHttpError ? e.status : 0;
+      setError(connectErrorMessage(provider, status));
     } finally {
       setSaving(false);
     }
@@ -113,8 +121,8 @@ export default function ModelPicker({ onPick, onFocusInput }: {
                   {PROVIDERS[p].label}
                 </span>
                 {connected
-                  ? <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-emerald2/10 px-2 py-0.5 text-[11px] font-semibold text-emerald2">● Connected</span>
-                  : <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-canvas px-2 py-0.5 text-[11px] font-medium text-sub dark:bg-surface dark:text-slate-400">Needs key</span>}
+                  ? <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-emerald2/10 px-2 py-0.5 text-[11px] font-semibold text-emerald2">● Ready</span>
+                  : <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-canvas px-2 py-0.5 text-[11px] font-medium text-sub dark:bg-surface dark:text-slate-400">Add key</span>}
               </div>
               <div className="space-y-0.5">
                 {models.map((m) => {
@@ -143,7 +151,7 @@ export default function ModelPicker({ onPick, onFocusInput }: {
       {pending && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
           role="dialog" aria-modal="true" aria-label={`Connect ${PROVIDERS[pending.provider].label}`}
-          onClick={() => setPending(null)}>
+          onClick={() => { if (!saving) setPending(null); }}>
           <form
             className="w-full max-w-sm rounded-2xl border border-line bg-white p-5 shadow-soft dark:border-white/10 dark:bg-elevated"
             onClick={(e) => e.stopPropagation()}
@@ -172,16 +180,18 @@ export default function ModelPicker({ onPick, onFocusInput }: {
               className={`${inputCls} mt-4 font-mono`}
               placeholder={KEY_PLACEHOLDERS[pending.provider] ?? `Paste ${PROVIDERS[pending.provider].label} API key`}
               value={key}
-              onChange={(e) => setKey(e.target.value)}
+              onChange={(e) => { setKey(e.target.value); setError(''); }}
             />
-            {warning && (
+            {(error || warning) && (
               <p role="alert" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-                {warning}
+                {error || warning}
               </p>
             )}
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <button type="submit" className={`${btnPrimary} shrink-0 whitespace-nowrap`} disabled={!key.trim() || saving}>
-                <KeyRound size={15} strokeWidth={1.75} /> Connect &amp; Use
+                {saving
+                  ? <><Loader2 size={15} strokeWidth={2} className="animate-spin" /> Connecting &amp; loading live models...</>
+                  : <><KeyRound size={15} strokeWidth={1.75} /> Connect &amp; Start Chatting</>}
               </button>
               {KEY_LINKS[pending.provider] && (
                 <a className={`${btnGhost} shrink-0 whitespace-nowrap`} href={KEY_LINKS[pending.provider]!.url}
