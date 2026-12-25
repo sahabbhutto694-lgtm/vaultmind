@@ -424,9 +424,9 @@ export default function ModelsView() {
       </div>
 
       {tab === 'models' && (
-        <div className="mt-4 grid items-start gap-4 lg:grid-cols-[230px_1fr_340px]">
+        <div className="mt-4 grid items-start gap-4 overflow-x-hidden lg:grid-cols-[190px_minmax(240px,1fr)_minmax(260px,320px)]">
           {/* Left: providers */}
-          <aside className={`${cardCls} p-2`}>
+          <aside className={`${cardCls} min-w-0 p-2`}>
             <button
               onClick={() => setProviderFilter('all')}
               className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm ${
@@ -489,7 +489,7 @@ export default function ModelsView() {
           </aside>
 
           {/* Middle: catalogue */}
-          <section className={`${cardCls} p-3`}>
+          <section className={`${cardCls} min-w-0 p-3`}>
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative min-w-[180px] flex-1">
                 <Search
@@ -587,7 +587,7 @@ export default function ModelsView() {
           </section>
 
           {/* Right: inspector */}
-          <aside className={`${cardCls} p-4`}>
+          <aside className={`${cardCls} min-w-0 p-4`}>
             {selected ? (
               <>
                 <div className="flex items-start gap-3">

@@ -148,20 +148,38 @@ export const useStore = create<State>((set, get) => {
 
     load: async () => {
       const saved = await kvGet<Persisted>('state-v1');
+      // v1.5 clean defaults: fresh installs start with 0 plugins/MCPs/skills.
+      // Existing sessions with no custom user edits are reset to 0/0/0 once.
+      let cleanReset = false;
+      try {
+        if (!localStorage.getItem('vaultmind_v15_clean_defaults')) {
+          const hasCustomEdits = Boolean(saved && (
+            saved.chats?.some((c) => c.messages.length > 0) ||
+            (saved.prompts?.length ?? 0) > 0 ||
+            (saved.customSkills?.length ?? 0) > 0 ||
+            Object.values(saved.plainKeys ?? {}).some(Boolean) ||
+            saved.encryptedKeys ||
+            (saved.settings?.mcpServers?.length ?? 0) > 0
+          ));
+          cleanReset = !hasCustomEdits;
+          localStorage.setItem('vaultmind_v15_clean_defaults', '1');
+        }
+      } catch { /* storage unavailable: defaults are already 0/0/0 */ }
       if (saved) {
         set({
           chats: saved.chats ?? [], folders: saved.folders ?? [],
           customSkills: saved.customSkills ?? [],
-          enabledSkillIds: saved.enabledSkillIds ?? [],
-          activeSkillId: saved.activeSkillId ?? null,
+          enabledSkillIds: cleanReset ? [] : (saved.enabledSkillIds ?? []),
+          activeSkillId: cleanReset ? null : (saved.activeSkillId ?? null),
           prompts: saved.prompts ?? [],
-          plugins: { ...defaultPlugins, ...(saved.plugins ?? {}) },
+          plugins: cleanReset ? defaultPlugins : { ...defaultPlugins, ...(saved.plugins ?? {}) },
           settings: {
             ...defaultSettings, ...(saved.settings ?? {}),
             // Migration: pre-hub saves had every plugin available; keep the
             // extra three installed if they were switched on.
-            installedPlugins: saved.settings?.installedPlugins ??
-              (Object.keys(saved.plugins ?? {}) as PluginKey[]).filter((k) => saved.plugins?.[k]),
+            installedPlugins: cleanReset ? [] : (saved.settings?.installedPlugins ??
+              (Object.keys(saved.plugins ?? {}) as PluginKey[]).filter((k) => saved.plugins?.[k])),
+            mcpServers: cleanReset ? [] : (saved.settings?.mcpServers ?? []),
           },
           encryptedKeys: saved.encryptedKeys ?? null,
           apiKeys: saved.encryptedKeys ? {} : (saved.plainKeys ?? {}),
@@ -170,6 +188,7 @@ export const useStore = create<State>((set, get) => {
         });
       }
       set({ loaded: true });
+      if (cleanReset) scheduleSave(get);
     },
 
     toast: (text) => {

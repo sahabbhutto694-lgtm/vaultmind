@@ -316,7 +316,13 @@ export default function ChatView() {
             placeholder={s.settings.demoMode ? 'Demo Mode — ask anything, try “build an HTML landing page”…' : 'Message… (Enter to send, Shift+Enter for new line)'}
             className="w-full resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none placeholder:text-sub/70"
           />
-          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-1">
+            {!s.settings.installedPlugins.includes('piiShield') ? (
+              <a href="#/plugins" title="PII Shield off — install in Plugins"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium text-sub hover:bg-canvas dark:hover:bg-surface">
+                <ShieldOff size={14} strokeWidth={1.75} /> PII Shield off — install in Plugins
+              </a>
+            ) : (
             <button
               onClick={() => s.setPlugin('piiShield', !s.plugins.piiShield)}
               className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium ${s.plugins.piiShield ? 'bg-emerald2/10 text-emerald2' : 'text-sub hover:bg-canvas dark:hover:bg-surface'}`}
@@ -325,6 +331,7 @@ export default function ChatView() {
               {s.plugins.piiShield ? <ShieldCheck size={14} strokeWidth={1.75} /> : <ShieldOff size={14} strokeWidth={1.75} />}
               PII Shield {s.plugins.piiShield ? 'on' : 'off'}
             </button>
+            )}
             {s.plugins.piiShield && s.lastPii.length > 0 && (
               <button onClick={() => s.setRightPanel({ kind: 'pii' })} className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
                 Inspect masks
@@ -335,7 +342,7 @@ export default function ChatView() {
                 <input ref={fileRef} type="file" accept=".pdf,.csv,.md,.txt,.json" className="hidden"
                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} />
                 <button onClick={() => fileRef.current?.click()} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
-                  <Paperclip size={14} strokeWidth={1.75} /> Attach
+                  <Paperclip size={14} strokeWidth={1.75} /> <span className="hidden min-[900px]:inline">Attach</span>
                 </button>
               </>
             )}
@@ -344,7 +351,7 @@ export default function ChatView() {
                 onClick={() => setInput((v) => (s.settings.optimizerPrompt ? s.settings.optimizerPrompt + '\n\n' : '') + optimizePrompt(v))}
                 className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface"
               >
-                <Wand2 size={14} strokeWidth={1.75} /> Optimize prompt
+                <Wand2 size={14} strokeWidth={1.75} /> <span className="hidden min-[900px]:inline">Optimize</span>
               </button>
             )}
             <button
@@ -352,12 +359,12 @@ export default function ChatView() {
               className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium ${s.plugins.structuredOutput ? 'bg-cobalt/10 text-cobalt' : 'text-sub hover:bg-canvas dark:hover:bg-surface'}`}
               title="Structured output: download AI tables/lists as CSV or JSON"
             >
-              <Table2 size={14} strokeWidth={1.75} /> CSV/JSON {s.plugins.structuredOutput ? 'on' : 'off'}
+              <Table2 size={14} strokeWidth={1.75} /> <span className="hidden min-[900px]:inline">CSV/JSON {s.plugins.structuredOutput ? 'on' : 'off'}</span>
             </button>
             <div className="relative ml-auto">
               <button
                 onClick={() => setModelOpen((v) => !v)}
-                className="inline-flex max-w-[160px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-sub hover:bg-line/60 dark:bg-surface dark:text-slate-400 "
+                className="inline-flex max-w-[140px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-sub hover:bg-line/60 dark:bg-surface dark:text-slate-400 "
                 title={`${PROVIDERS[s.settings.provider].label} · ${s.settings.demoMode ? 'demo' : s.settings.model}`}
               >
                 <ModelLogo provider={s.settings.provider} modelId={s.settings.model} size={18} />
@@ -376,11 +383,11 @@ export default function ChatView() {
               )}
             </div>
             {busy ? (
-              <button onClick={() => abortRef.current?.abort()} className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-red-600 text-white" aria-label="Stop">
+              <button onClick={() => abortRef.current?.abort()} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white" aria-label="Stop">
                 <Square size={16} strokeWidth={1.75} />
               </button>
             ) : (
-              <button onClick={() => void send()} disabled={!input.trim()} className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-cobalt text-white disabled:opacity-40" aria-label="Send">
+              <button onClick={() => void send()} disabled={!input.trim()} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cobalt text-white disabled:opacity-40" aria-label="Send">
                 <Send size={16} strokeWidth={1.75} />
               </button>
             )}

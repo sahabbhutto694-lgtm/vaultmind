@@ -99,10 +99,10 @@ export default function CompareView() {
             <div className="flex items-start gap-3">
               <ModelLogo provider={slot.provider} modelId={slot.model} size={32} />
               <div className="min-w-0 flex-1">
-                <p className="break-words text-sm font-semibold leading-snug">
+                <p className="line-clamp-2 min-h-[2.5rem] break-words text-sm font-semibold leading-snug">
                   {PROVIDERS[slot.provider].models.find((m) => m.id === slot.model)?.label ?? slot.model}
                 </p>
-                <p className="mt-0.5 break-words font-mono text-[11px] text-sub dark:text-slate-500">
+                <p className="mt-0.5 line-clamp-2 min-h-[2.5rem] break-words font-mono text-[11px] text-sub dark:text-slate-500">
                   {PROVIDERS[slot.provider].label} · {slot.model}
                 </p>
               </div>
