@@ -13,7 +13,7 @@ await build({
       export { encryptText, decryptText } from './src/core/crypto/vault.ts';
       export { parseSkillMarkdown, BUILT_IN_SKILLS } from './src/core/skills/skills.ts';
       export { optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown } from './src/core/plugins/plugins.ts';
-      export { parseOpenRouterModels, openRouterHeaders, formatProviderError } from './src/core/providers/providers.ts';
+      export { parseOpenRouterModels, openRouterHeaders, formatProviderError, shouldAutoFallback, FREE_ROUTER_MODEL, AUTO_FALLBACK_NOTE } from './src/core/providers/providers.ts';
       export { buildSnapshot, parseSnapshot } from './src/core/share/snapshot.ts';
       export { estimateTokens, PROVIDERS, PROVIDER_ORDER, formatContext } from './src/core/providers/providers.ts';
       export { validateMcpUrl, CURATED_MCPS } from './src/core/plugins/mcp.ts';
@@ -145,4 +145,14 @@ check('429/401 errors readable with hint', () => {
   assert.ok(u.includes('401') && u.includes('Models'));
 });
 
+
+check('auto-fallback only OpenRouter :free on 429', () => {
+  assert.strictEqual(m.FREE_ROUTER_MODEL, 'openrouter/free');
+  assert.ok(m.AUTO_FALLBACK_NOTE.includes('Auto-switched to Free Models Router'));
+  assert.strictEqual(m.shouldAutoFallback('openrouter', 'deepseek/deepseek-chat-v3-0324:free', 429), true);
+  assert.strictEqual(m.shouldAutoFallback('openrouter', 'openai/gpt-4o-mini', 429), false);
+  assert.strictEqual(m.shouldAutoFallback('openrouter', 'x/y:free', 401), false);
+  assert.strictEqual(m.shouldAutoFallback('openai', 'x/y:free', 429), false);
+  assert.strictEqual(m.shouldAutoFallback('openrouter', 'openrouter/free', 429), false);
+});
 console.log(`\nALL ${passed} TESTS PASS`);

@@ -141,6 +141,14 @@ export default function ChatView() {
           topP: (s.settings.modelParams[`${s.settings.provider}:${s.settings.model}`]?.topP ?? s.settings.topP),
           maxTokens: (s.settings.modelParams[`${s.settings.provider}:${s.settings.model}`]?.maxTokens ?? s.settings.maxTokens),
           onToken,
+          autoFallbackFreeRouter: true,
+          onAutoFallback: (note) => {
+            const state = useStore.getState();
+            const c = state.chats.find((x) => x.id === chatId);
+            if (c) state.updateChat(chatId!, {
+              messages: c.messages.map((m) => m.id === assistantMsg.id ? { ...m, note, model: 'openrouter/free' } : m),
+            });
+          },
           signal: abortRef.current.signal,
         });
       }
@@ -242,6 +250,9 @@ export default function ChatView() {
               <div className={m.role === 'user'
                 ? 'max-w-[85%] rounded-2xl rounded-br-md bg-cobalt px-4 py-3 text-white'
                 : 'max-w-full rounded-2xl border border-line bg-white px-4 py-3 shadow-soft dark:border-white/10 dark:bg-elevated'}>
+                {m.note && (
+                  <p className="mb-2 text-[11px] italic text-sub dark:text-slate-500">{m.note}</p>
+                )}
                 {m.role === 'user'
                   ? <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{m.content}</p>
                   : m.content

@@ -124,6 +124,21 @@ export interface StreamRequest {
   temperature?: number;
   topP?: number;
   maxTokens?: number;
+  /** Chat only: on OpenRouter :free 429, retry once via openrouter/free. */
+  autoFallbackFreeRouter?: boolean;
+  onAutoFallback?: (note: string) => void;
+}
+
+export const FREE_ROUTER_MODEL = 'openrouter/free';
+export const AUTO_FALLBACK_NOTE = 'Auto-switched to Free Models Router due to provider rate limit.';
+
+export class ProviderHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+
+export function shouldAutoFallback(provider: ProviderId, model: string, status: number): boolean {
+  return provider === 'openrouter' && status === 429 && model.endsWith(':free') && model !== FREE_ROUTER_MODEL;
 }
 
 export function estimateTokens(text: string): number {
@@ -167,7 +182,7 @@ export function formatProviderError(status: number, body: string): string {
 async function readSse(res: Response, extract: (json: unknown) => string, onToken: (t: string) => void) {
   if (!res.ok || !res.body) {
     const body = await res.text().catch(() => '');
-    throw new Error(formatProviderError(res.status, body));
+    throw new ProviderHttpError(res.status, formatProviderError(res.status, body));
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -211,13 +226,24 @@ export async function streamChat(req: StreamRequest): Promise<void> {
     const headers: Record<string, string> = provider === 'openrouter'
       ? openRouterHeaders(apiKey)
       : { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) };
-    const res = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ model, messages: all, stream: true, temperature: req.temperature, top_p: req.topP, max_tokens: req.maxTokens }),
-      signal,
-    });
-    await readSse(res, openAiDelta, onToken);
+    const attempt = async (attemptModel: string, emit: (t: string) => void) => {
+      const res = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model: attemptModel, messages: all, stream: true, temperature: req.temperature, top_p: req.topP, max_tokens: req.maxTokens }),
+        signal,
+      });
+      await readSse(res, openAiDelta, emit);
+    };
+    let emitted = false;
+    try {
+      await attempt(model, (t) => { emitted = true; onToken(t); });
+    } catch (e) {
+      const status = e instanceof ProviderHttpError ? e.status : 0;
+      if (!req.autoFallbackFreeRouter || emitted || !shouldAutoFallback(provider, model, status)) throw e;
+      req.onAutoFallback?.(AUTO_FALLBACK_NOTE);
+      await attempt(FREE_ROUTER_MODEL, onToken);
+    }
     return;
   }
 

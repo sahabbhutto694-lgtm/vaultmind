@@ -11,6 +11,7 @@ export interface ChatMessage {
   tokens?: number;
   costEur?: number;
   maskedCount?: number;
+  note?: string;
 }
 
 export interface Chat {
