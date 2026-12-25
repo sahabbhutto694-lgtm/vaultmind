@@ -136,10 +136,38 @@ export function estimateCostEur(provider: ProviderId, model: string, tokens: num
   return usd * 0.92;
 }
 
+/** Headers for OpenRouter chat completions (attribution + auth). */
+export function openRouterHeaders(apiKey: string, origin?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'HTTP-Referer': origin ?? (typeof window !== 'undefined' ? window.location.origin : ''),
+    'X-Title': 'VaultMind',
+  };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  return headers;
+}
+
+/** Turn a provider HTTP error body into a short readable message + hint. */
+export function formatProviderError(status: number, body: string): string {
+  let detail = '';
+  try {
+    const j = JSON.parse(body) as { error?: { message?: string } | string; message?: string };
+    detail = (typeof j.error === 'string' ? j.error : j.error?.message) || j.message || '';
+  } catch { detail = body.trim(); }
+  detail = detail.replace(/\s+/g, ' ').slice(0, 240);
+  const label = status === 429 ? 'Rate limit (429)'
+    : status === 401 || status === 403 ? `Invalid or missing API key (${status})`
+    : `Provider error ${status}`;
+  const hint = status === 429 || status === 401 || status === 403
+    ? '\n\nTry another `:free` model or check your key in Models → API Keys.'
+    : '';
+  return `${label}${detail ? `: ${detail}` : ''}${hint}`;
+}
+
 async function readSse(res: Response, extract: (json: unknown) => string, onToken: (t: string) => void) {
   if (!res.ok || !res.body) {
     const body = await res.text().catch(() => '');
-    throw new Error(`Provider error ${res.status}: ${body.slice(0, 300)}`);
+    throw new Error(formatProviderError(res.status, body));
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -180,8 +208,9 @@ export async function streamChat(req: StreamRequest): Promise<void> {
     const base = provider === 'custom'
       ? (req.customBaseUrl || 'http://localhost:11434/v1').replace(/\/$/, '')
       : (PROVIDERS[provider].baseUrl ?? 'https://openrouter.ai/api/v1');
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const headers: Record<string, string> = provider === 'openrouter'
+      ? openRouterHeaders(apiKey)
+      : { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) };
     const res = await fetch(`${base}/chat/completions`, {
       method: 'POST',
       headers,

@@ -399,7 +399,7 @@ export default function ModelsView() {
   const selectedPricing = !selected
     ? '—'
     : selected.free
-      ? 'FREE'
+      ? '$0 / 1M'
       : selected.promptPer1M != null || selected.completionPer1M != null
         ? `${fmtPrice(selected.promptPer1M ?? 0)} in · ${fmtPrice(selected.completionPer1M ?? 0)} out / 1M`
         : selected.pricePer1M != null
@@ -433,7 +433,7 @@ export default function ModelsView() {
       </div>
 
       {tab === 'models' && (
-        <div className="mt-4 grid items-start gap-4 overflow-x-hidden lg:grid-cols-[minmax(205px,225px)_minmax(240px,1fr)_minmax(260px,320px)]">
+        <div className="mt-4 grid items-start gap-4 overflow-x-hidden lg:grid-cols-[220px_minmax(260px,1fr)_minmax(280px,330px)]">
           {/* Left: providers */}
           <aside className={`${cardCls} min-w-0 p-2`}>
             <button
@@ -608,12 +608,12 @@ export default function ModelsView() {
                       {selected.label}
                     </h2>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      <Pill>{providerLabel(selected.provider)}</Pill>
+                      <Pill>{providerLabel(selected.provider).toUpperCase()}</Pill>
                       {selected.free && <Pill tone="free">FREE</Pill>}
                       {selected.isNew && <Pill tone="new">New</Pill>}
                       {selected.source === 'custom' && <Pill>Custom</Pill>}
                       {selected.source === 'live' && <Pill>Live</Pill>}
-                      <Pill>{selected.contextLength ? `${formatContext(selected.contextLength)} context` : 'Context —'}</Pill>
+                      <Pill>{selected.contextLength ? `${formatContext(selected.contextLength)} CONTEXT` : 'CONTEXT —'}</Pill>
                       {!selected.free && <Pill>{selectedPricing}</Pill>}
                     </div>
                   </div>

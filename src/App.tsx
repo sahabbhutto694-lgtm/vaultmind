@@ -200,7 +200,9 @@ function Header() {
           className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white dark:bg-elevated dark:ring-1 dark:ring-white/15">
           <Crown size={13} strokeWidth={1.75} /> Pro €29 once
         </button>
-        <button aria-label="Toggle theme" className={`rounded-lg border border-transparent p-2 text-sub hover:bg-canvas dark:hover:bg-elevated ${s.theme === 'dark' ? 'border border-zinc-700 bg-zinc-800/70 text-amber-300 hover:bg-zinc-700' : ''}`}
+        <button aria-label="Toggle theme" className={s.theme === 'dark'
+            ? 'rounded-lg border border-zinc-700 bg-zinc-800/80 p-2 text-amber-300 hover:bg-zinc-700 hover:text-amber-200'
+            : 'rounded-lg border border-zinc-300 bg-white p-2 text-zinc-900 hover:bg-zinc-100'}
           onClick={() => s.setTheme(s.theme === 'dark' ? 'light' : 'dark')}>
           {s.theme === 'dark' ? <Sun size={17} strokeWidth={1.75} /> : <Moon size={17} strokeWidth={1.75} />}
         </button>

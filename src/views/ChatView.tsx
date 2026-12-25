@@ -31,6 +31,8 @@ export default function ChatView() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [modelOpen, setModelOpen] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
+  const [bannerFlash, setBannerFlash] = useState(false);
+  const bannerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     try {
       const draft = localStorage.getItem('vaultmind-prompt-draft');
@@ -67,6 +69,9 @@ export default function ChatView() {
     // reply. Keep the typed message and let the inline banner guide the user.
     if (missingKey) {
       s.toast('Add an API key to chat live, or turn Demo Mode back on.');
+      setBannerFlash(true);
+      bannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setTimeout(() => setBannerFlash(false), 2400);
       return;
     }
     let chatId = chat?.id;
@@ -158,7 +163,7 @@ export default function ChatView() {
         state.updateChat(chatId!, {
           messages: c.messages.map((m) =>
             m.id === assistantMsg.id
-              ? { ...m, content: (m.content ? m.content + '\n\n' : '') + `**Error:** ${msg}\n\nCheck your API key in Models → API Keys, or switch on Demo Mode.` }
+              ? { ...m, content: (m.content ? m.content + '\n\n' : '') + `**Error:** ${msg}` + (msg.includes('Try another') ? '' : '\n\nCheck your API key in Models → API Keys, or switch on Demo Mode.') }
               : m),
         });
       }
@@ -288,12 +293,12 @@ export default function ChatView() {
 
       <div className="pb-4 pt-2">
         {missingKey && (
-          <div role="alert" className="mb-3 rounded-2xl border border-amber-300/70 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
+          <div ref={bannerRef} role="alert" className={`mb-3 rounded-2xl border border-amber-300/70 bg-amber-50 p-4 transition-shadow dark:border-amber-500/30 dark:bg-amber-500/10 ${bannerFlash ? 'ring-2 ring-amber-400 ring-offset-2 dark:ring-offset-surface' : ''}`}>
             <p className="text-xs leading-relaxed font-medium text-amber-900 dark:text-amber-200">
               <KeyRound size={14} strokeWidth={1.75} className="mr-1.5 inline-block align-[-2px]" />
-              Add a free OpenRouter API key ($0, no credit card) to chat live with <span className="font-mono">:free</span> models
+              Add a free OpenRouter API key ($0, no credit card) to chat live with <code className="px-1 py-0.5 rounded bg-white/10 font-mono">:free</code> models
             </p>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <button className={btnPrimary} onClick={() => navigate('/models?tab=keys')}>
                 <KeyRound size={15} strokeWidth={1.75} /> Open API Keys
               </button>

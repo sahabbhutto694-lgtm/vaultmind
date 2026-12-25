@@ -148,20 +148,15 @@ export const useStore = create<State>((set, get) => {
 
     load: async () => {
       const saved = await kvGet<Persisted>('state-v1');
-      // v1.5 clean defaults: fresh installs start with 0 plugins/MCPs/skills.
-      // Existing sessions with no custom user edits are reset to 0/0/0 once.
+      // Clean defaults v2: zero pre-installed plugins/MCPs/skills.
+      // One-time migration for every browser (fresh or existing): clear any
+      // previously seeded installed arrays to [] so the hub starts 0/0/0.
+      // Store items stay available for explicit one-click install.
       let cleanReset = false;
       try {
-        if (!localStorage.getItem('vaultmind_v15_clean_defaults')) {
-          const hasCustomEdits = Boolean(saved && (
-            saved.chats?.some((c) => c.messages.length > 0) ||
-            (saved.prompts?.length ?? 0) > 0 ||
-            (saved.customSkills?.length ?? 0) > 0 ||
-            Object.values(saved.plainKeys ?? {}).some(Boolean) ||
-            saved.encryptedKeys ||
-            (saved.settings?.mcpServers?.length ?? 0) > 0
-          ));
-          cleanReset = !hasCustomEdits;
+        if (!localStorage.getItem('vaultmind_clean_defaults_v2')) {
+          cleanReset = true;
+          localStorage.setItem('vaultmind_clean_defaults_v2', '1');
           localStorage.setItem('vaultmind_v15_clean_defaults', '1');
         }
       } catch { /* storage unavailable: defaults are already 0/0/0 */ }

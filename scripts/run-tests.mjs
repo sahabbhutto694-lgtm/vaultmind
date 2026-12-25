@@ -13,7 +13,7 @@ await build({
       export { encryptText, decryptText } from './src/core/crypto/vault.ts';
       export { parseSkillMarkdown, BUILT_IN_SKILLS } from './src/core/skills/skills.ts';
       export { optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown } from './src/core/plugins/plugins.ts';
-      export { parseOpenRouterModels } from './src/core/providers/providers.ts';
+      export { parseOpenRouterModels, openRouterHeaders, formatProviderError } from './src/core/providers/providers.ts';
       export { buildSnapshot, parseSnapshot } from './src/core/share/snapshot.ts';
       export { estimateTokens, PROVIDERS, PROVIDER_ORDER, formatContext } from './src/core/providers/providers.ts';
       export { validateMcpUrl, CURATED_MCPS } from './src/core/plugins/mcp.ts';
@@ -123,6 +123,26 @@ check('MCP url validation https/localhost only', () => {
   assert.throws(() => m.validateMcpUrl('http://evil.example/mcp'));
   assert.throws(() => m.validateMcpUrl('not a url'));
   assert.ok(m.CURATED_MCPS.length >= 3);
+});
+
+check('store counts 8 plugins / 3+ MCPs / 25 skills, zero preinstalled', () => {
+  assert.strictEqual(m.PLUGIN_CATALOG.length, 8);
+  assert.ok(m.CURATED_MCPS.length >= 3);
+  assert.strictEqual(m.BUILT_IN_SKILLS.length, 25);
+  assert.strictEqual(m.PREINSTALLED_PLUGINS.length, 0);
+});
+check('OpenRouter headers auth/referer/title', () => {
+  const h = m.openRouterHeaders('sk-or-test', 'https://example.github.io');
+  assert.strictEqual(h.Authorization, 'Bearer sk-or-test');
+  assert.strictEqual(h['Content-Type'], 'application/json');
+  assert.strictEqual(h['HTTP-Referer'], 'https://example.github.io');
+  assert.strictEqual(h['X-Title'], 'VaultMind');
+});
+check('429/401 errors readable with hint', () => {
+  const r = m.formatProviderError(429, JSON.stringify({ error: { message: 'Rate limit exceeded' } }));
+  assert.ok(r.includes('429') && r.includes('Rate limit exceeded') && r.includes('Try another'));
+  const u = m.formatProviderError(401, JSON.stringify({ error: { message: 'No auth credentials found' } }));
+  assert.ok(u.includes('401') && u.includes('Models'));
 });
 
 console.log(`\nALL ${passed} TESTS PASS`);
