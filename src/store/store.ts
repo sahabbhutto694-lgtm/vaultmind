@@ -1,0 +1,266 @@
+import { create } from 'zustand';
+import type { ApiKeys, Chat, Folder, PluginState, SavedPrompt, Settings, Skill } from '../types';
+import { uid } from '../types';
+import { BUILT_IN_SKILLS } from '../core/skills/skills';
+import { kvGet, kvSet, kvClear } from '../core/storage/db';
+import { encryptText, decryptText, type EncryptedBlob } from '../core/crypto/vault';
+
+export interface Toast { id: string; text: string }
+
+interface Persisted {
+  chats: Chat[];
+  folders: Folder[];
+  customSkills: Skill[];
+  enabledSkillIds: string[];
+  activeSkillId: string | null;
+  prompts: SavedPrompt[];
+  plugins: PluginState;
+  settings: Settings;
+  plainKeys?: ApiKeys; // only when no vault passphrase is set (warned in UI)
+  encryptedKeys?: EncryptedBlob | null;
+}
+
+interface State extends Persisted {
+  loaded: boolean;
+  activeChatId: string | null;
+  apiKeys: ApiKeys;
+  vaultPassphrase: string | null; // session only, never persisted
+  vaultLocked: boolean;
+  theme: 'light' | 'dark';
+  sidebarOpen: boolean;
+  rightPanel: { kind: 'artifact'; html: string; title: string } | { kind: 'pii' } | null;
+  proOpen: boolean;
+  toasts: Toast[];
+  lastPii: { token: string; original: string }[];
+
+  load: () => Promise<void>;
+  toast: (text: string) => void;
+  setTheme: (t: 'light' | 'dark') => void;
+  setSidebarOpen: (v: boolean) => void;
+  setRightPanel: (p: State['rightPanel']) => void;
+  setProOpen: (v: boolean) => void;
+  setLastPii: (rows: { token: string; original: string }[]) => void;
+
+  newChat: (folderId?: string | null) => string;
+  setActiveChat: (id: string | null) => void;
+  updateChat: (id: string, patch: Partial<Chat>) => void;
+  deleteChat: (id: string) => void;
+  addFolder: (name: string, instructions: string) => void;
+  deleteFolder: (id: string) => void;
+  addPrompt: (title: string, body: string) => void;
+  deletePrompt: (id: string) => void;
+  toggleSkill: (id: string) => void;
+  setActiveSkill: (id: string | null) => void;
+  addCustomSkill: (skill: Skill) => void;
+  deleteCustomSkill: (id: string) => void;
+  setPlugin: (key: keyof PluginState, value: boolean) => void;
+  setSettings: (patch: Partial<Settings>) => void;
+  setApiKey: (provider: keyof ApiKeys, key: string) => Promise<void>;
+  setVaultPassphrase: (pass: string) => Promise<void>;
+  unlockVault: (pass: string) => Promise<boolean>;
+  lockVault: () => void;
+  exportBackup: (passphrase?: string) => Promise<string>;
+  importBackup: (text: string, passphrase?: string) => Promise<void>;
+  clearAll: () => Promise<void>;
+}
+
+const defaultSettings: Settings = {
+  provider: 'openrouter',
+  model: 'deepseek/deepseek-chat-v3-0324:free',
+  customBaseUrl: 'http://localhost:11434/v1',
+  demoMode: false,
+  currency: 'EUR',
+  customPiiTerms: '',
+};
+
+const defaultPlugins: PluginState = {
+  piiShield: true,
+  docReader: true,
+  artifacts: true,
+  githubReader: true,
+  promptOptimizer: true,
+};
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleSave(get: () => State) {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const s = get();
+    const data: Persisted = {
+      chats: s.chats, folders: s.folders, customSkills: s.customSkills,
+      enabledSkillIds: s.enabledSkillIds, activeSkillId: s.activeSkillId,
+      prompts: s.prompts, plugins: s.plugins, settings: s.settings,
+      plainKeys: s.encryptedKeys ? undefined : s.apiKeys,
+      encryptedKeys: s.encryptedKeys ?? null,
+    };
+    void kvSet('state-v1', data);
+  }, 250);
+}
+
+export const useStore = create<State>((set, get) => {
+  const mutate = (patch: Partial<State>) => {
+    set(patch);
+    scheduleSave(get);
+  };
+
+  return {
+    loaded: false,
+    chats: [], folders: [], customSkills: [], enabledSkillIds: BUILT_IN_SKILLS.map((s) => s.id),
+    activeSkillId: null, prompts: [], plugins: defaultPlugins, settings: defaultSettings,
+    plainKeys: undefined, encryptedKeys: null,
+    activeChatId: null, apiKeys: {}, vaultPassphrase: null, vaultLocked: false,
+    theme: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+    sidebarOpen: false, rightPanel: null, proOpen: false, toasts: [], lastPii: [],
+
+    load: async () => {
+      const saved = await kvGet<Persisted>('state-v1');
+      if (saved) {
+        set({
+          chats: saved.chats ?? [], folders: saved.folders ?? [],
+          customSkills: saved.customSkills ?? [],
+          enabledSkillIds: saved.enabledSkillIds ?? BUILT_IN_SKILLS.map((s) => s.id),
+          activeSkillId: saved.activeSkillId ?? null,
+          prompts: saved.prompts ?? [],
+          plugins: { ...defaultPlugins, ...(saved.plugins ?? {}) },
+          settings: { ...defaultSettings, ...(saved.settings ?? {}) },
+          encryptedKeys: saved.encryptedKeys ?? null,
+          apiKeys: saved.encryptedKeys ? {} : (saved.plainKeys ?? {}),
+          vaultLocked: Boolean(saved.encryptedKeys),
+          activeChatId: saved.chats?.[0]?.id ?? null,
+        });
+      }
+      set({ loaded: true });
+    },
+
+    toast: (text) => {
+      const id = uid();
+      set((s) => ({ toasts: [...s.toasts, { id, text }] }));
+      setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 3600);
+    },
+    setTheme: (t) => {
+      document.documentElement.classList.toggle('dark', t === 'dark');
+      try { localStorage.setItem('vaultmind-theme', t); } catch { /* ignore */ }
+      set({ theme: t });
+    },
+    setSidebarOpen: (v) => set({ sidebarOpen: v }),
+    setRightPanel: (p) => set({ rightPanel: p }),
+    setProOpen: (v) => set({ proOpen: v }),
+    setLastPii: (rows) => set({ lastPii: rows }),
+
+    newChat: (folderId = null) => {
+      const chat: Chat = {
+        id: uid(), title: 'New chat', folderId, messages: [],
+        createdAt: Date.now(), updatedAt: Date.now(),
+      };
+      mutate({ chats: [chat, ...get().chats], activeChatId: chat.id });
+      return chat.id;
+    },
+    setActiveChat: (id) => set({ activeChatId: id }),
+    updateChat: (id, patch) =>
+      mutate({ chats: get().chats.map((c) => (c.id === id ? { ...c, ...patch, updatedAt: Date.now() } : c)) }),
+    deleteChat: (id) => {
+      const chats = get().chats.filter((c) => c.id !== id);
+      mutate({ chats, activeChatId: get().activeChatId === id ? (chats[0]?.id ?? null) : get().activeChatId });
+    },
+    addFolder: (name, instructions) =>
+      mutate({ folders: [...get().folders, { id: uid(), name, instructions }] }),
+    deleteFolder: (id) =>
+      mutate({
+        folders: get().folders.filter((f) => f.id !== id),
+        chats: get().chats.map((c) => (c.folderId === id ? { ...c, folderId: null } : c)),
+      }),
+    addPrompt: (title, body) => mutate({ prompts: [...get().prompts, { id: uid(), title, body }] }),
+    deletePrompt: (id) => mutate({ prompts: get().prompts.filter((p) => p.id !== id) }),
+    toggleSkill: (id) => {
+      const cur = get().enabledSkillIds;
+      mutate({ enabledSkillIds: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] });
+    },
+    setActiveSkill: (id) => mutate({ activeSkillId: id }),
+    addCustomSkill: (skill) =>
+      mutate({ customSkills: [...get().customSkills, skill], enabledSkillIds: [...get().enabledSkillIds, skill.id] }),
+    deleteCustomSkill: (id) =>
+      mutate({
+        customSkills: get().customSkills.filter((s) => s.id !== id),
+        activeSkillId: get().activeSkillId === id ? null : get().activeSkillId,
+      }),
+    setPlugin: (key, value) => mutate({ plugins: { ...get().plugins, [key]: value } }),
+    setSettings: (patch) => mutate({ settings: { ...get().settings, ...patch } }),
+
+    setApiKey: async (provider, key) => {
+      const apiKeys = { ...get().apiKeys, [provider]: key };
+      set({ apiKeys });
+      const pass = get().vaultPassphrase;
+      if (pass) {
+        const encryptedKeys = await encryptText(JSON.stringify(apiKeys), pass);
+        mutate({ encryptedKeys });
+      } else {
+        scheduleSave(get);
+      }
+    },
+    setVaultPassphrase: async (pass) => {
+      const encryptedKeys = await encryptText(JSON.stringify(get().apiKeys), pass);
+      set({ vaultPassphrase: pass, vaultLocked: false });
+      mutate({ encryptedKeys, plainKeys: undefined });
+    },
+    unlockVault: async (pass) => {
+      const blob = get().encryptedKeys;
+      if (!blob) return true;
+      try {
+        const apiKeys = JSON.parse(await decryptText(blob, pass)) as ApiKeys;
+        set({ apiKeys, vaultPassphrase: pass, vaultLocked: false });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    lockVault: () => set({ apiKeys: {}, vaultPassphrase: null, vaultLocked: Boolean(get().encryptedKeys) }),
+
+    exportBackup: async (passphrase) => {
+      const s = get();
+      const payload = JSON.stringify({
+        app: 'vaultmind', version: 1, exportedAt: new Date().toISOString(),
+        chats: s.chats, folders: s.folders, customSkills: s.customSkills,
+        enabledSkillIds: s.enabledSkillIds, prompts: s.prompts,
+        plugins: s.plugins, settings: s.settings,
+        // Keys are never exported in plain text; encrypted blob only if vault is set.
+        encryptedKeys: s.encryptedKeys ?? null,
+      });
+      if (passphrase) {
+        return JSON.stringify({ app: 'vaultmind', encrypted: true, blob: await encryptText(payload, passphrase) });
+      }
+      return payload;
+    },
+    importBackup: async (text, passphrase) => {
+      let raw = text;
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (parsed.encrypted) {
+        if (!passphrase) throw new Error('This backup is encrypted — enter its passphrase.');
+        raw = await decryptText(parsed.blob as EncryptedBlob, passphrase);
+      }
+      const data = JSON.parse(raw) as Partial<Persisted> & { app?: string };
+      if (data.app !== 'vaultmind') throw new Error('Not a VaultMind backup file.');
+      mutate({
+        chats: data.chats ?? [], folders: data.folders ?? [],
+        customSkills: data.customSkills ?? [], prompts: data.prompts ?? [],
+        enabledSkillIds: data.enabledSkillIds ?? BUILT_IN_SKILLS.map((s) => s.id),
+        plugins: { ...defaultPlugins, ...(data.plugins ?? {}) },
+        settings: { ...defaultSettings, ...(data.settings ?? {}) },
+        encryptedKeys: data.encryptedKeys ?? null,
+        apiKeys: data.encryptedKeys ? {} : get().apiKeys,
+        vaultLocked: Boolean(data.encryptedKeys),
+        activeChatId: data.chats?.[0]?.id ?? null,
+      });
+    },
+    clearAll: async () => {
+      await kvClear();
+      set({
+        chats: [], folders: [], customSkills: [], prompts: [], apiKeys: {},
+        encryptedKeys: null, vaultPassphrase: null, vaultLocked: false, activeChatId: null,
+      });
+    },
+  };
+});
+
+export function allSkills(s: State): Skill[] {
+  return [...BUILT_IN_SKILLS, ...s.customSkills];
+}

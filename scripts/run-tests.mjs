@@ -1,0 +1,68 @@
+// Logic tests: bundle TS core modules with esbuild, run in Node.
+import { build } from 'esbuild';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert';
+
+const out = join(mkdtempSync(join(tmpdir(), 'vm-test-')), 'bundle.mjs');
+await build({
+  stdin: {
+    contents: `
+      export { maskPii, restorePii } from './src/core/pii/pii.ts';
+      export { encryptText, decryptText } from './src/core/crypto/vault.ts';
+      export { parseSkillMarkdown, BUILT_IN_SKILLS } from './src/core/skills/skills.ts';
+      export { optimizePrompt } from './src/core/plugins/plugins.ts';
+      export { estimateTokens } from './src/core/providers/providers.ts';
+    `,
+    resolveDir: process.cwd(),
+    loader: 'ts',
+  },
+  bundle: true, format: 'esm', platform: 'node', outfile: out, logLevel: 'silent',
+});
+const m = await import(out);
+let passed = 0;
+const check = (name, fn) => { fn(); passed++; console.log('ok -', name); };
+
+// PII masking
+const sample = 'Mail anna@acme.de, IBAN DE89 3704 0044 0532 0130 00, card 4242 4242 4242 4242, call +49 171 2345678. Acme GmbH again anna@acme.de';
+const r = m.maskPii(sample, ['Acme GmbH']);
+check('email masked + consistent token', () => {
+  assert.ok(!r.masked.includes('anna@acme.de'));
+  assert.strictEqual((r.masked.match(/\[EMAIL_1\]/g) || []).length, 2);
+});
+check('IBAN masked', () => assert.ok(!r.masked.includes('DE89')));
+check('card masked (Luhn valid)', () => assert.ok(!r.masked.includes('4242')));
+check('custom term masked', () => assert.ok(!/Acme GmbH/i.test(r.masked)));
+check('restore round-trip', () => assert.strictEqual(m.restorePii(r.masked, r.mapping), sample));
+check('non-Luhn number not masked as card', () => {
+  const x = m.maskPii('order 1234 5678 9012 3456 done');
+  assert.ok(!x.masked.includes('[CARD_'));
+});
+
+// Crypto vault
+const blob = await m.encryptText('{"openai":"sk-test"}', 'correct horse battery');
+check('encrypt/decrypt round-trip', async () => {});
+assert.strictEqual(await m.decryptText(blob, 'correct horse battery'), '{"openai":"sk-test"}');
+passed++; console.log('ok - decrypt matches');
+let wrongFailed = false;
+try { await m.decryptText(blob, 'wrong passphrase'); } catch { wrongFailed = true; }
+check('wrong passphrase rejected', () => assert.ok(wrongFailed));
+check('ciphertext does not contain key', () => assert.ok(!JSON.stringify(blob).includes('sk-test')));
+
+// Skills
+check('15 built-in skills, 5 categories', () => {
+  assert.strictEqual(m.BUILT_IN_SKILLS.length, 15);
+  assert.strictEqual(new Set(m.BUILT_IN_SKILLS.map((s) => s.category)).size, 5);
+});
+const parsed = m.parseSkillMarkdown('---\nname: Test Skill\ndescription: Does things\n---\nYou are helpful.', 'https://raw.githubusercontent.com/x/y/main/SKILL.md');
+check('SKILL.md frontmatter parsed', () => {
+  assert.strictEqual(parsed.name, 'Test Skill');
+  assert.strictEqual(parsed.instructions, 'You are helpful.');
+});
+
+// Plugins / providers
+check('prompt optimizer structures prompt', () => assert.ok(m.optimizePrompt('write a poem').includes('## Task')));
+check('token estimate sane', () => assert.ok(m.estimateTokens('hello world') >= 2));
+
+console.log(`\nALL ${passed} TESTS PASS`);

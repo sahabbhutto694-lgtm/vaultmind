@@ -1,0 +1,294 @@
+import { useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Send, ShieldCheck, ShieldOff, Paperclip, Sparkles, Square, Play, KeyRound,
+  Blocks, Eye, FileText, X, Wand2,
+} from 'lucide-react';
+import { useStore, allSkills } from '../store/store';
+import { SafeMarkdown, btnPrimary, btnGhost } from '../components/ui';
+import { PROVIDERS, streamChat, streamDemo, estimateTokens, estimateCostEur } from '../core/providers/providers';
+import { maskPii, restorePii } from '../core/pii/pii';
+import { readDocumentLocally, optimizePrompt } from '../core/plugins/plugins';
+import { uid, type ChatMessage } from '../types';
+
+function extractArtifact(text: string): string | null {
+  const m = text.match(/```(?:html|svg)\n([\s\S]*?)```/);
+  return m ? m[1] : null;
+}
+
+export default function ChatView() {
+  const navigate = useNavigate();
+  const s = useStore();
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [attachment, setAttachment] = useState<{ name: string; text: string } | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const chat = s.chats.find((c) => c.id === s.activeChatId) ?? null;
+  const skill = allSkills(s).find((x) => x.id === s.activeSkillId) ?? null;
+  const folder = s.folders.find((f) => f.id === chat?.folderId) ?? null;
+  const hasKey = Boolean(s.apiKeys[s.settings.provider]) || s.settings.provider === 'custom';
+  const showOnboarding = !s.settings.demoMode && !hasKey && (chat?.messages.length ?? 0) === 0;
+
+  const systemPrompt = useMemo(
+    () => [skill?.instructions, folder?.instructions].filter(Boolean).join('\n\n'),
+    [skill, folder],
+  );
+
+  async function onFile(file: File) {
+    try {
+      const text = await readDocumentLocally(file);
+      setAttachment({ name: file.name, text });
+      s.toast(`Attached ${file.name} — parsed locally, never uploaded.`);
+    } catch (e) {
+      s.toast(e instanceof Error ? e.message : 'Could not read that file.');
+    }
+  }
+
+  async function send() {
+    const raw = input.trim();
+    if (!raw || busy) return;
+    let chatId = chat?.id;
+    if (!chatId) chatId = s.newChat();
+    const current = useStore.getState().chats.find((c) => c.id === chatId);
+    if (!current) return;
+
+    const fullPrompt = attachment
+      ? `${raw}\n\n--- Attached document (${attachment.name}), parsed locally ---\n${attachment.text}`
+      : raw;
+
+    let mapping = new Map<string, string>();
+    let maskedCount = 0;
+    let promptForModel = fullPrompt;
+    if (s.plugins.piiShield) {
+      const terms = s.settings.customPiiTerms.split(',').map((t) => t.trim()).filter(Boolean);
+      const result = maskPii(fullPrompt, terms);
+      promptForModel = result.masked;
+      mapping = result.mapping;
+      maskedCount = result.count;
+      s.setLastPii([...mapping.entries()].map(([token, original]) => ({ token, original })));
+    }
+
+    const userMsg: ChatMessage = {
+      id: uid(), role: 'user', content: raw, createdAt: Date.now(), maskedCount,
+    };
+    const assistantMsg: ChatMessage = {
+      id: uid(), role: 'assistant', content: '', createdAt: Date.now(),
+      model: s.settings.demoMode ? 'demo' : s.settings.model,
+    };
+    const history = current.messages
+      .filter((m) => m.role !== 'system')
+      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+    s.updateChat(chatId, {
+      title: current.messages.length === 0 ? raw.slice(0, 48) : current.title,
+      messages: [...current.messages, userMsg, assistantMsg],
+    });
+    setInput('');
+    setAttachment(null);
+    setBusy(true);
+
+    let acc = '';
+    const onToken = (t: string) => {
+      acc += t;
+      const state = useStore.getState();
+      const c = state.chats.find((x) => x.id === chatId);
+      if (!c) return;
+      state.updateChat(chatId!, {
+        messages: c.messages.map((m) =>
+          m.id === assistantMsg.id ? { ...m, content: restorePii(acc, mapping) } : m),
+      });
+    };
+
+    try {
+      if (s.settings.demoMode || !hasKey) {
+        await streamDemo(promptForModel, systemPrompt, onToken);
+      } else {
+        abortRef.current = new AbortController();
+        await streamChat({
+          provider: s.settings.provider,
+          model: s.settings.model,
+          apiKey: s.apiKeys[s.settings.provider] ?? '',
+          customBaseUrl: s.settings.customBaseUrl,
+          system: systemPrompt,
+          messages: [...history, { role: 'user', content: promptForModel }],
+          onToken,
+          signal: abortRef.current.signal,
+        });
+      }
+      const tokens = estimateTokens(promptForModel + acc);
+      const state = useStore.getState();
+      const c = state.chats.find((x) => x.id === chatId);
+      if (c) {
+        state.updateChat(chatId!, {
+          messages: c.messages.map((m) =>
+            m.id === assistantMsg.id
+              ? { ...m, tokens, costEur: estimateCostEur(s.settings.provider, s.settings.model, tokens) }
+              : m),
+        });
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Request failed.';
+      const state = useStore.getState();
+      const c = state.chats.find((x) => x.id === chatId);
+      if (c) {
+        state.updateChat(chatId!, {
+          messages: c.messages.map((m) =>
+            m.id === assistantMsg.id
+              ? { ...m, content: (m.content ? m.content + '\n\n' : '') + `**Error:** ${msg}\n\nCheck your API key in the API Vault, or switch on Demo Mode.` }
+              : m),
+        });
+      }
+    } finally {
+      setBusy(false);
+      abortRef.current = null;
+    }
+  }
+
+  return (
+    <div className="mx-auto flex h-full w-full max-w-3xl flex-col px-4">
+      <div className="flex-1 overflow-y-auto py-6">
+        {showOnboarding && (
+          <div className="rounded-2xl border border-line bg-white p-6 shadow-soft dark:border-white/10 dark:bg-elevated">
+            <h1 className="text-xl font-semibold tracking-tight">Your AI workspace. Your keys. Your device.</h1>
+            <p className="mt-1 text-sm text-sub dark:text-slate-400">
+              VaultMind has no servers and no accounts. Chats, skills and keys live in this browser only.
+            </p>
+            <ol className="mt-5 space-y-3 text-sm">
+              <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cobalt font-mono text-xs text-white">1</span>
+                Paste a free OpenRouter key (25+ <span className="font-mono">:free</span> models) or any provider key in the API Vault.</li>
+              <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cobalt font-mono text-xs text-white">2</span>
+                Pick a niche skill from the Skills Hub — YouTube, design, coding, SEO, freelance &amp; GDPR.</li>
+              <li className="flex gap-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-cobalt font-mono text-xs text-white">3</span>
+                Or click Try Demo Mode and test everything in 5 seconds, no key needed.</li>
+            </ol>
+            <div className="mt-6 flex flex-wrap gap-2">
+              <button className={btnPrimary} onClick={() => { s.setSettings({ demoMode: true }); s.toast('Demo Mode on — send any message.'); }}>
+                <Play size={16} strokeWidth={1.75} /> Try Demo Mode
+              </button>
+              <button className={btnGhost} onClick={() => navigate('/vault')}>
+                <KeyRound size={16} strokeWidth={1.75} /> Open API Vault
+              </button>
+              <button className={btnGhost} onClick={() => navigate('/skills')}>
+                <Blocks size={16} strokeWidth={1.75} /> Browse Skills
+              </button>
+            </div>
+          </div>
+        )}
+
+        {chat?.messages.map((m) => {
+          const artifact = m.role === 'assistant' && s.plugins.artifacts ? extractArtifact(m.content) : null;
+          return (
+            <div key={m.id} className={`mb-5 ${m.role === 'user' ? 'flex justify-end' : ''}`}>
+              <div className={m.role === 'user'
+                ? 'max-w-[85%] rounded-2xl rounded-br-md bg-cobalt px-4 py-3 text-white'
+                : 'max-w-full rounded-2xl border border-line bg-white px-4 py-3 shadow-soft dark:border-white/10 dark:bg-elevated'}>
+                {m.role === 'user'
+                  ? <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{m.content}</p>
+                  : m.content
+                    ? <SafeMarkdown text={m.content} />
+                    : <p className="animate-pulse text-sm text-sub dark:text-slate-400">Thinking…</p>}
+                <div className={`mt-2 flex flex-wrap items-center gap-3 text-[11px] ${m.role === 'user' ? 'text-white/80' : 'text-sub dark:text-slate-500'}`}>
+                  {m.maskedCount ? (
+                    <span className="inline-flex items-center gap-1">
+                      <ShieldCheck size={12} strokeWidth={1.75} /> {m.maskedCount} PII item{m.maskedCount > 1 ? 's' : ''} masked locally
+                    </span>
+                  ) : null}
+                  {m.model && <span className="font-mono">{m.model}</span>}
+                  {m.tokens ? (
+                    <span className="font-mono tabular-nums">
+                      ~{m.tokens.toLocaleString()} tokens · ~{s.settings.currency === 'EUR' ? '€' : '$'}
+                      {(s.settings.currency === 'EUR' ? (m.costEur ?? 0) : (m.costEur ?? 0) / 0.92).toFixed(4)} est.
+                    </span>
+                  ) : null}
+                  {artifact && (
+                    <button
+                      className="inline-flex items-center gap-1 font-medium text-cobalt hover:underline"
+                      onClick={() => s.setRightPanel({ kind: 'artifact', html: artifact, title: 'Live Artifact' })}
+                    >
+                      <Eye size={13} strokeWidth={1.75} /> Open artifact
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="pb-4 pt-2">
+        {skill && (
+          <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-emerald2/10 px-3 py-1 text-xs font-medium text-emerald2">
+            <Sparkles size={13} strokeWidth={1.75} /> Skill: {skill.name}
+            <button aria-label="Clear skill" onClick={() => s.setActiveSkill(null)}><X size={13} /></button>
+          </div>
+        )}
+        {attachment && (
+          <div className="mb-2 flex items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs dark:border-white/10 dark:bg-elevated">
+            <FileText size={14} strokeWidth={1.75} /> {attachment.name} — parsed locally
+            <button aria-label="Remove attachment" className="ml-auto" onClick={() => setAttachment(null)}><X size={14} /></button>
+          </div>
+        )}
+        <div className="rounded-2xl border border-line bg-white p-2 shadow-soft dark:border-white/10 dark:bg-elevated">
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); }
+            }}
+            rows={3}
+            placeholder={s.settings.demoMode ? 'Demo Mode — ask anything, try “build an HTML landing page”…' : 'Message… (Enter to send, Shift+Enter for new line)'}
+            className="w-full resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none placeholder:text-sub/70"
+          />
+          <div className="flex flex-wrap items-center gap-1.5 px-1 pb-1">
+            <button
+              onClick={() => s.setPlugin('piiShield', !s.plugins.piiShield)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium ${s.plugins.piiShield ? 'bg-emerald2/10 text-emerald2' : 'text-sub hover:bg-canvas dark:hover:bg-surface'}`}
+              title="Auto PII Shield: mask emails, IBANs, cards and client names locally before sending"
+            >
+              {s.plugins.piiShield ? <ShieldCheck size={14} strokeWidth={1.75} /> : <ShieldOff size={14} strokeWidth={1.75} />}
+              PII Shield {s.plugins.piiShield ? 'on' : 'off'}
+            </button>
+            {s.plugins.piiShield && s.lastPii.length > 0 && (
+              <button onClick={() => s.setRightPanel({ kind: 'pii' })} className="rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
+                Inspect masks
+              </button>
+            )}
+            {s.plugins.docReader && (
+              <>
+                <input ref={fileRef} type="file" accept=".pdf,.csv,.md,.txt,.json" className="hidden"
+                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} />
+                <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
+                  <Paperclip size={14} strokeWidth={1.75} /> Attach
+                </button>
+              </>
+            )}
+            {s.plugins.promptOptimizer && (
+              <button
+                onClick={() => setInput((v) => optimizePrompt(v))}
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface"
+              >
+                <Wand2 size={14} strokeWidth={1.75} /> Optimize prompt
+              </button>
+            )}
+            <span className="ml-auto hidden font-mono text-[11px] text-sub dark:text-slate-500 sm:block">
+              {PROVIDERS[s.settings.provider].label} · {s.settings.demoMode ? 'demo' : s.settings.model}
+            </span>
+            {busy ? (
+              <button onClick={() => abortRef.current?.abort()} className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-red-600 text-white" aria-label="Stop">
+                <Square size={16} strokeWidth={1.75} />
+              </button>
+            ) : (
+              <button onClick={() => void send()} disabled={!input.trim()} className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-cobalt text-white disabled:opacity-40" aria-label="Send">
+                <Send size={16} strokeWidth={1.75} />
+              </button>
+            )}
+          </div>
+        </div>
+        <p className="mt-2 text-center text-[11px] text-sub dark:text-slate-500">
+          100% local-first · keys go only from your browser to your provider · no VaultMind servers
+        </p>
+      </div>
+    </div>
+  );
+}
