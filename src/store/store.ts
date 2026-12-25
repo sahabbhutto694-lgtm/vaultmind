@@ -5,7 +5,7 @@ import { BUILT_IN_SKILLS } from '../core/skills/skills';
 import { kvGet, kvSet, kvClear } from '../core/storage/db';
 import { encryptText, decryptText, type EncryptedBlob } from '../core/crypto/vault';
 import { buildSnapshot, parseSnapshot } from '../core/share/snapshot';
-import { PROVIDERS, PROVIDER_ORDER, FREE_ROUTER_MODEL } from '../core/providers/providers';
+import { PROVIDERS, PROVIDER_ORDER, FREE_ROUTER_MODEL, looksLikeApiKey, isValidModelId, sanitizeModelId, API_KEY_AS_MODEL_MESSAGE } from '../core/providers/providers';
 
 export interface Toast { id: string; text: string }
 
@@ -183,6 +183,16 @@ export const useStore = create<State>((set, get) => {
         }
       } catch { /* storage unavailable: defaults are already 0/0/0 */ }
       if (saved) {
+        // Sanitize stored model IDs: an API key pasted into Custom Model ID
+        // (sk-…, AIza…, AQ.…) must never survive as the selected model.
+        const savedSettings = { ...defaultSettings, ...(saved.settings ?? {}) };
+        savedSettings.model = sanitizeModelId(savedSettings.provider, savedSettings.model ?? '');
+        savedSettings.customModels = Object.fromEntries(
+          Object.entries(savedSettings.customModels ?? {})
+            .filter(([, v]) => typeof v === 'string' && isValidModelId(v)),
+        ) as Settings['customModels'];
+        savedSettings.customModelList = (savedSettings.customModelList ?? [])
+          .filter((m) => isValidModelId(m.id));
         set({
           chats: saved.chats ?? [], folders: saved.folders ?? [],
           customSkills: saved.customSkills ?? [],
@@ -191,7 +201,7 @@ export const useStore = create<State>((set, get) => {
           prompts: saved.prompts ?? [],
           plugins: cleanReset ? defaultPlugins : { ...defaultPlugins, ...(saved.plugins ?? {}) },
           settings: {
-            ...defaultSettings, ...(saved.settings ?? {}),
+            ...savedSettings,
             // Migration: pre-hub saves had every plugin available; keep the
             // extra three installed if they were switched on.
             installedPlugins: cleanReset ? [] : (saved.settings?.installedPlugins ??
@@ -216,7 +226,7 @@ export const useStore = create<State>((set, get) => {
         }
       }
       set({ loaded: true });
-      if (cleanReset) scheduleSave(get);
+      if (cleanReset || saved) scheduleSave(get);
     },
 
     toast: (text) => {
@@ -298,6 +308,7 @@ export const useStore = create<State>((set, get) => {
       mutate({ settings: { ...s.settings, modelParams: { ...s.settings.modelParams, [key]: params } } });
     },
     addCustomModel: (m) => {
+      if (looksLikeApiKey(m.id)) { get().toast(API_KEY_AS_MODEL_MESSAGE); return; }
       const s = get();
       const list = s.settings.customModelList.filter((x) => !(x.provider === m.provider && x.id === m.id));
       mutate({ settings: { ...s.settings, customModelList: [...list, m],
@@ -321,7 +332,19 @@ export const useStore = create<State>((set, get) => {
       const s = get();
       mutate({ settings: { ...s.settings, mcpServers: s.settings.mcpServers.filter((x) => x.id !== id) } });
     },
-    setSettings: (patch) => mutate({ settings: { ...get().settings, ...patch } }),
+    setSettings: (patch) => {
+      const clean = { ...patch };
+      if (clean.model !== undefined && looksLikeApiKey(clean.model)) {
+        get().toast(API_KEY_AS_MODEL_MESSAGE);
+        clean.model = sanitizeModelId(clean.provider ?? get().settings.provider, clean.model);
+      }
+      if (clean.customModels) {
+        clean.customModels = Object.fromEntries(
+          Object.entries(clean.customModels).filter(([, v]) => typeof v === 'string' && isValidModelId(v)),
+        ) as Settings['customModels'];
+      }
+      mutate({ settings: { ...get().settings, ...clean } });
+    },
 
     setApiKey: async (provider, key) => {
       const before = get();
@@ -394,12 +417,16 @@ export const useStore = create<State>((set, get) => {
       }
       const data = JSON.parse(raw) as Partial<Persisted> & { app?: string };
       if (data.app !== 'vaultmind') throw new Error('Not a VaultMind backup file.');
+      const importedSettings = { ...defaultSettings, ...(data.settings ?? {}) };
+      importedSettings.model = sanitizeModelId(importedSettings.provider, importedSettings.model ?? '');
+      importedSettings.customModelList = (importedSettings.customModelList ?? [])
+        .filter((m) => isValidModelId(m.id));
       mutate({
         chats: data.chats ?? [], folders: data.folders ?? [],
         customSkills: data.customSkills ?? [], prompts: data.prompts ?? [],
         enabledSkillIds: data.enabledSkillIds ?? [],
         plugins: { ...defaultPlugins, ...(data.plugins ?? {}) },
-        settings: { ...defaultSettings, ...(data.settings ?? {}) },
+        settings: importedSettings,
         encryptedKeys: data.encryptedKeys ?? null,
         apiKeys: data.encryptedKeys ? {} : get().apiKeys,
         vaultLocked: Boolean(data.encryptedKeys),

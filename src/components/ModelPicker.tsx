@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { useStore } from '../store/store';
-import { PROVIDERS, fetchOpenRouterModels } from '../core/providers/providers';
+import { PROVIDERS, fetchOpenRouterModels, looksLikeApiKey, API_KEY_AS_MODEL_MESSAGE } from '../core/providers/providers';
 import { btnGhost, inputCls, labelCls } from './ui';
 import { ModelLogo, ProviderLogo } from './logos';
 import type { ProviderId } from '../types';
@@ -90,9 +90,11 @@ export default function ModelPicker({ compact = false, onPick }: { compact?: boo
         <label className={labelCls}>Custom Model ID ({PROVIDERS[s.settings.provider].label})</label>
         <div className="flex gap-2">
           <input className={`${inputCls} font-mono`} value={customId} onChange={(e) => setCustomId(e.target.value)}
+            autoComplete="off" name="vaultmind-custom-model-id"
             placeholder="Type any newly released model ID…" />
           <button className={btnGhost} disabled={!customId.trim()} onClick={() => {
             const id = customId.trim();
+            if (looksLikeApiKey(id)) { s.toast(API_KEY_AS_MODEL_MESSAGE); return; }
             s.addCustomModel({ provider: s.settings.provider, id, label: id });
             s.setSettings({
               model: id,

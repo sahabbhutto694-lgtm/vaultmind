@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../store/store';
 import {
-  PROVIDERS, PROVIDER_ORDER, fetchOpenRouterModels, formatContext,
+  PROVIDERS, PROVIDER_ORDER, fetchOpenRouterModels, formatContext, looksLikeApiKey, API_KEY_AS_MODEL_MESSAGE,
 } from '../core/providers/providers';
 import {
   Modal, StatusDot, Toggle, btnGhost, btnPrimary, inputCls, labelCls,
@@ -294,6 +294,7 @@ export default function ModelsView() {
     e.preventDefault();
     const id = formId.trim();
     if (!id) return;
+    if (looksLikeApiKey(id)) { s.toast(API_KEY_AS_MODEL_MESSAGE); return; }
     const label = formLabel.trim() || id;
     s.addCustomModel({ provider: formProvider, id, label });
     s.setSettings({ provider: formProvider, model: id, demoMode: false });
@@ -1113,6 +1114,8 @@ export default function ModelsView() {
               <label className={labelCls} htmlFor="custom-model-id">Model ID</label>
               <input
                 id="custom-model-id"
+                name="vaultmind-custom-model-id"
+                autoComplete="off"
                 className={`${inputCls} font-mono`}
                 placeholder="e.g. meta-llama/llama-3.3-70b-instruct:free"
                 value={formId}

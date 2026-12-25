@@ -107,6 +107,38 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
   },
 };
 
+export const API_KEY_AS_MODEL_MESSAGE =
+  'That looks like an API key — paste it in the API Key box, not Custom Model ID.';
+
+/** True when a "model ID" is really an API key/token pasted in the wrong box. */
+export function looksLikeApiKey(id: string): boolean {
+  const v = id.trim();
+  if (!v) return false;
+  return v.startsWith('sk-') || v.startsWith('AIza') || v.startsWith('AQ.')
+    || v.startsWith('gsk_') || /\s/.test(v) || v.length > 80;
+}
+
+export function isValidModelId(id: string): boolean {
+  const v = id.trim();
+  return v.length > 0 && !looksLikeApiKey(v);
+}
+
+/** Clean default model per provider (first catalogue entry). */
+export function cleanDefaultModel(provider: ProviderId): string {
+  return PROVIDERS[provider].models[0]?.id ?? '';
+}
+
+/** Reset an invalid / key-like stored model ID to the provider default. */
+export function sanitizeModelId(provider: ProviderId, model: string): string {
+  return isValidModelId(model) ? model.trim() : cleanDefaultModel(provider);
+}
+
+/** Native Gemini generateContent URL: strips models/ prefix, encodes key. */
+export function geminiGenerateContentUrl(model: string, apiKey: string): string {
+  const cleanModelId = model.trim().replace(/^models\//, '');
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+}
+
 export function formatContext(n?: number): string {
   if (!n) return '—';
   if (n >= 1000000) return `${Math.round(n / 1000000)}M`;
@@ -350,33 +382,35 @@ export async function streamChat(req: StreamRequest): Promise<void> {
     return;
   }
 
-  // Google Gemini, native API directly from the browser (key in header,
-  // never in a VaultMind server — there is none).
-  const geminiModel = model.replace(/^models\//, '');
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:streamGenerateContent?alt=sse`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        systemInstruction: system ? { parts: [{ text: system }] } : undefined,
-        generationConfig: { temperature: req.temperature, topP: req.topP, maxOutputTokens: req.maxTokens },
-        contents: messages.map((m) => ({
-          role: m.role === 'assistant' ? 'model' : 'user',
-          parts: toGeminiParts(m),
-        })),
-      }),
-      signal,
-    },
-  );
-  await readSse(
-    res,
-    (j) => {
-      const o = j as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-      return o.candidates?.[0]?.content?.parts?.map((x) => x.text ?? '').join('') ?? '';
-    },
-    onToken,
-  );
+  // Google Gemini, native API directly from the browser (no VaultMind
+  // server in between). generateContent with the key in the query string,
+  // models/ prefix stripped; text + image/PDF/audio/video inlineData parts.
+  const res = await fetch(geminiGenerateContentUrl(model, apiKey), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: system ? { parts: [{ text: system }] } : undefined,
+      generationConfig: { temperature: req.temperature, topP: req.topP, maxOutputTokens: req.maxTokens },
+      contents: messages.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: toGeminiParts(m),
+      })),
+    }),
+    signal,
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new ProviderHttpError(res.status, formatProviderError(res.status, body));
+  }
+  const json = (await res.json()) as {
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+    promptFeedback?: { blockReason?: string };
+  };
+  const text = json.candidates?.[0]?.content?.parts?.map((x) => x.text ?? '').join('') ?? '';
+  if (text) onToken(text);
+  else if (json.promptFeedback?.blockReason) {
+    throw new Error(`Gemini blocked this prompt (${json.promptFeedback.blockReason}). Try rephrasing.`);
+  }
 }
 
 // ---- Demo mode: realistic simulated streaming, zero network ----

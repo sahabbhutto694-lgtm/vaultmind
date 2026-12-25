@@ -32,13 +32,23 @@ interface PendingAttachment {
 const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 
 const KEY_LINKS: Partial<Record<ProviderId, { url: string; label: string }>> = {
-  openrouter: { url: 'https://openrouter.ai/keys', label: 'Get Free Key' },
-  gemini: { url: 'https://aistudio.google.com/apikey', label: 'Get Free Key' },
-  openai: { url: 'https://platform.openai.com/api-keys', label: 'Get API Key' },
-  anthropic: { url: 'https://console.anthropic.com/settings/keys', label: 'Get API Key' },
-  deepseek: { url: 'https://platform.deepseek.com/api_keys', label: 'Get API Key' },
-  mistral: { url: 'https://console.mistral.ai/api-keys', label: 'Get API Key' },
-  groq: { url: 'https://console.groq.com/keys', label: 'Get API Key' },
+  openrouter: { url: 'https://openrouter.ai/keys', label: 'Get free key' },
+  gemini: { url: 'https://aistudio.google.com/apikey', label: 'Get free key' },
+  openai: { url: 'https://platform.openai.com/api-keys', label: 'Get API key' },
+  anthropic: { url: 'https://console.anthropic.com/settings/keys', label: 'Get API key' },
+  deepseek: { url: 'https://platform.deepseek.com/api_keys', label: 'Get API key' },
+  mistral: { url: 'https://console.mistral.ai/api-keys', label: 'Get API key' },
+  groq: { url: 'https://console.groq.com/keys', label: 'Get API key' },
+};
+
+const KEY_PLACEHOLDERS: Partial<Record<ProviderId, string>> = {
+  gemini: 'Paste Google AI Studio key (AIza...)',
+  openrouter: 'Paste OpenRouter key (sk-or-...)',
+  openai: 'Paste OpenAI key (sk-...)',
+  anthropic: 'Paste Anthropic key (sk-ant-...)',
+  deepseek: 'Paste DeepSeek key (sk-...)',
+  mistral: 'Paste Mistral API key',
+  groq: 'Paste Groq key (gsk_...)',
 };
 
 function extractArtifact(text: string): string | null {
@@ -58,6 +68,8 @@ export default function ChatView() {
   const [modelOpen, setModelOpen] = useState(false);
   const [slashOpen, setSlashOpen] = useState(false);
   const [bannerFlash, setBannerFlash] = useState(false);
+  const [inlineKey, setInlineKey] = useState('');
+  const [savingKey, setSavingKey] = useState(false);
   const bannerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     try {
@@ -72,6 +84,25 @@ export default function ChatView() {
   const hasKey = Boolean(s.apiKeys[s.settings.provider]) || s.settings.provider === 'custom';
   const missingKey = !s.settings.demoMode && !hasKey;
   const showOnboarding = missingKey && (chat?.messages.length ?? 0) === 0;
+  const selectedModelLabel = PROVIDERS[s.settings.provider].models
+    .find((m) => m.id === s.settings.model)?.label ?? s.settings.model;
+
+  useEffect(() => { setInlineKey(''); }, [s.settings.provider]);
+
+  async function saveInlineKey() {
+    const key = inlineKey.trim();
+    if (!key || savingKey) return;
+    setSavingKey(true);
+    try {
+      // Saves straight to the vault for the selected provider; the banner
+      // hides immediately and the exact selected model is ready to chat.
+      await s.setApiKey(s.settings.provider, key);
+      setInlineKey('');
+      s.toast(`${PROVIDERS[s.settings.provider].label} connected — chat live with ${selectedModelLabel}.`);
+    } finally {
+      setSavingKey(false);
+    }
+  }
 
   const systemPrompt = useMemo(
     () => [readModelSystemPrompt(`${s.settings.provider}:${s.settings.model}`) || s.settings.systemPrompt, skill?.instructions, folder?.instructions].filter(Boolean).join('\n\n'),
@@ -397,23 +428,43 @@ export default function ChatView() {
           <div ref={bannerRef} role="alert" className={`mb-3 rounded-2xl border border-amber-300/70 bg-amber-50 p-4 transition-shadow dark:border-amber-500/30 dark:bg-amber-500/10 ${bannerFlash ? 'ring-2 ring-amber-400 ring-offset-2 dark:ring-offset-surface' : ''}`}>
             <p className="text-xs leading-relaxed font-medium text-amber-900 dark:text-amber-200">
               <KeyRound size={14} strokeWidth={1.75} className="mr-1.5 inline-block align-[-2px]" />
-              {s.settings.provider === 'openrouter' ? (
-                <>Add a free OpenRouter API key ($0, no credit card) to chat live with <code className="px-1 py-0.5 rounded bg-white/10 font-mono">:free</code> models</>
-              ) : (
-                <>Add a {PROVIDERS[s.settings.provider].label} API key to chat live with <code className="px-1 py-0.5 rounded bg-white/10 font-mono">{s.settings.model}</code> — or connect any other provider and VaultMind switches automatically.</>
+              Connect {PROVIDERS[s.settings.provider].label} to chat with {selectedModelLabel}
+              {s.settings.provider === 'openrouter' && (
+                <> — free <code className="px-1 py-0.5 rounded bg-white/10 font-mono">:free</code> models, $0, no credit card</>
               )}
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <button className={btnPrimary} onClick={() => navigate('/models?tab=keys')}>
-                <KeyRound size={15} strokeWidth={1.75} /> Open API Keys
+            <form
+              className="mt-2 flex flex-wrap items-center gap-2"
+              onSubmit={(e) => { e.preventDefault(); void saveInlineKey(); }}
+            >
+              <input
+                type="password"
+                autoComplete="new-password"
+                name="vaultmind-inline-api-key"
+                aria-label={`${PROVIDERS[s.settings.provider].label} API key`}
+                className="min-w-[220px] flex-1 rounded-xl border border-amber-300/80 bg-white px-3 py-2 font-mono text-sm outline-none focus:border-cobalt dark:border-amber-500/40 dark:bg-elevated"
+                placeholder={KEY_PLACEHOLDERS[s.settings.provider] ?? `Paste ${PROVIDERS[s.settings.provider].label} API key`}
+                value={inlineKey}
+                onChange={(e) => setInlineKey(e.target.value)}
+              />
+              <button type="submit" className={`${btnPrimary} shrink-0 whitespace-nowrap`} disabled={!inlineKey.trim() || savingKey}>
+                <KeyRound size={15} strokeWidth={1.75} /> Save &amp; Chat
               </button>
               {KEY_LINKS[s.settings.provider] && (
-                <a className={btnGhost} href={KEY_LINKS[s.settings.provider]!.url} target="_blank" rel="noopener noreferrer">
+                <a className={`${btnGhost} shrink-0 whitespace-nowrap`} href={KEY_LINKS[s.settings.provider]!.url} target="_blank" rel="noopener noreferrer">
                   {KEY_LINKS[s.settings.provider]!.label}
                 </a>
               )}
+            </form>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
               <button
-                className="shrink-0 whitespace-nowrap px-1 py-1.5 text-sm font-medium text-cobalt hover:underline"
+                className="shrink-0 whitespace-nowrap px-1 py-1 text-xs font-medium text-cobalt hover:underline"
+                onClick={() => navigate('/models?tab=keys')}
+              >
+                Open API Keys
+              </button>
+              <button
+                className="shrink-0 whitespace-nowrap px-1 py-1 text-xs font-medium text-cobalt hover:underline"
                 onClick={() => { s.setSettings({ demoMode: true }); s.toast('Demo Mode on — send any message.'); }}
               >
                 Turn Demo Mode back on

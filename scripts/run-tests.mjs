@@ -20,6 +20,7 @@ await build({
       export { PLUGIN_CATALOG, PREINSTALLED_PLUGINS, attachmentKind, formatBytes } from './src/core/plugins/plugins.ts';
       export { toHistory, toOpenAiContent, toAnthropicContent, toGeminiParts, isFreeModel, formatCost, estimateCostEur, isNonChatModel } from './src/core/providers/providers.ts';
       export { autoSwitchPatch, defaultModelFor } from './src/store/store.ts';
+      export { looksLikeApiKey, isValidModelId, sanitizeModelId, geminiGenerateContentUrl, API_KEY_AS_MODEL_MESSAGE } from './src/core/providers/providers.ts';
     `,
     resolveDir: process.cwd(),
     loader: 'ts',
@@ -232,5 +233,30 @@ check('attachment kind + size', () => {
   assert.strictEqual(m.attachmentKind({ name: 'a.docx', type: '' }), 'document');
   assert.strictEqual(m.attachmentKind({ name: 'a.py', type: '' }), 'document');
   assert.strictEqual(m.formatBytes(1536), '1.5 KB');
+});
+check('api key pasted as model id rejected', () => {
+  for (const bad of ['sk-or-v1-abc', 'sk-proj-abc', 'AIzaSyExample', 'AQ.Ab8Example', 'gsk_example', 'has space', 'x'.repeat(81)]) {
+    assert.strictEqual(m.looksLikeApiKey(bad), true, bad.slice(0, 12));
+    assert.strictEqual(m.isValidModelId(bad), false);
+  }
+  for (const good of ['gemini-2.5-flash', 'openrouter/free', 'meta-llama/llama-3.3-70b-instruct:free', 'gpt-4o-mini', 'claude-sonnet-4-20250514']) {
+    assert.strictEqual(m.isValidModelId(good), true, good);
+  }
+  assert.ok(m.API_KEY_AS_MODEL_MESSAGE.includes('API Key box, not Custom Model ID'));
+});
+check('stored key-like model resets to provider default', () => {
+  assert.strictEqual(m.sanitizeModelId('gemini', 'AQ.Ab8Example'), 'gemini-2.5-flash');
+  assert.strictEqual(m.sanitizeModelId('gemini', 'AIzaSyExample'), 'gemini-2.5-flash');
+  assert.strictEqual(m.sanitizeModelId('openrouter', 'sk-or-v1-abc'), 'openrouter/free');
+  assert.strictEqual(m.sanitizeModelId('openai', 'sk-proj-abc'), 'gpt-4o-mini');
+  assert.strictEqual(m.sanitizeModelId('anthropic', 'sk-ant-abc'), 'claude-sonnet-4-20250514');
+  assert.strictEqual(m.sanitizeModelId('gemini', 'gemini-2.5-pro'), 'gemini-2.5-pro');
+});
+check('gemini generateContent url strips prefix + encodes key', () => {
+  assert.strictEqual(
+    m.geminiGenerateContentUrl('models/gemini-2.5-flash', 'a+b/c='),
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=a%2Bb%2Fc%3D',
+  );
+  assert.ok(m.geminiGenerateContentUrl('gemini-2.5-flash', 'k').includes(':generateContent?key=k'));
 });
 console.log(`\nALL ${passed} TESTS PASS`);
