@@ -20,7 +20,7 @@ await build({
       export { PLUGIN_CATALOG, PREINSTALLED_PLUGINS, attachmentKind, formatBytes } from './src/core/plugins/plugins.ts';
       export { toHistory, toOpenAiContent, toAnthropicContent, toGeminiParts, isFreeModel, formatCost, estimateCostEur, isNonChatModel } from './src/core/providers/providers.ts';
       export { autoSwitchPatch, defaultModelFor } from './src/store/store.ts';
-      export { looksLikeApiKey, isValidModelId, sanitizeModelId, geminiGenerateContentUrl, API_KEY_AS_MODEL_MESSAGE } from './src/core/providers/providers.ts';
+      export { looksLikeApiKey, isValidModelId, sanitizeModelId, geminiGenerateContentUrl, geminiKeyWarning, GEMINI_KEY_WARNING, API_KEY_AS_MODEL_MESSAGE } from './src/core/providers/providers.ts';
     `,
     resolveDir: process.cwd(),
     loader: 'ts',
@@ -258,5 +258,12 @@ check('gemini generateContent url strips prefix + encodes key', () => {
     'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=a%2Bb%2Fc%3D',
   );
   assert.ok(m.geminiGenerateContentUrl('gemini-2.5-flash', 'k').includes(':generateContent?key=k'));
+});
+check('gemini non-AIza token warning + key trim', () => {
+  assert.strictEqual(m.geminiKeyWarning('AQ.Ab8Example'), m.GEMINI_KEY_WARNING);
+  assert.ok(m.GEMINI_KEY_WARNING.startsWith('Google Gemini requires a free AI Studio API key starting with AIza'));
+  assert.strictEqual(m.geminiKeyWarning('AIzaSyExample'), null);
+  assert.strictEqual(m.geminiKeyWarning('  '), null);
+  assert.ok(m.geminiGenerateContentUrl('gemini-2.5-flash', '  AIzaExample  ').endsWith('?key=AIzaExample'));
 });
 console.log(`\nALL ${passed} TESTS PASS`);

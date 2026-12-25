@@ -6,7 +6,7 @@ import {
   SlidersHorizontal, Sparkles, Sun, Trash2, Upload, Users,
 } from 'lucide-react';
 import { allSkills, useStore } from '../store/store';
-import { PROVIDERS, PROVIDER_ORDER } from '../core/providers/providers';
+import { PROVIDERS, PROVIDER_ORDER, geminiKeyWarning } from '../core/providers/providers';
 import { Modal, StatusDot, Toggle, btnGhost, btnPrimary, inputCls, labelCls } from '../components/ui';
 import { downloadText } from '../core/plugins/plugins';
 import { probeMcpEndpoint, validateMcpUrl, type McpProbeResult } from '../core/plugins/mcp';
@@ -565,6 +565,11 @@ export default function SettingsView({ initialSection }: { initialSection?: stri
                             </button>
                           )}
                         </div>
+                        {p === 'gemini' && geminiKeyWarning(s.apiKeys[p] ?? '') && (
+                          <p role="alert" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                            {geminiKeyWarning(s.apiKeys[p] ?? '')}
+                          </p>
+                        )}
                       </div>
                     );
                   })}

@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../store/store';
 import {
-  PROVIDERS, PROVIDER_ORDER, fetchOpenRouterModels, formatContext, looksLikeApiKey, API_KEY_AS_MODEL_MESSAGE,
+  PROVIDERS, PROVIDER_ORDER, fetchOpenRouterModels, geminiKeyWarning, formatContext, looksLikeApiKey, API_KEY_AS_MODEL_MESSAGE,
 } from '../core/providers/providers';
 import {
   Modal, StatusDot, Toggle, btnGhost, btnPrimary, inputCls, labelCls,
@@ -851,6 +851,11 @@ export default function ModelsView() {
                   <p className="mt-1.5 font-mono text-[11px] text-sub dark:text-slate-500">
                     {PROVIDERS[p].keyHint}
                   </p>
+                  {p === 'gemini' && geminiKeyWarning(s.apiKeys[p] ?? '') && (
+                    <p role="alert" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                      {geminiKeyWarning(s.apiKeys[p] ?? '')}
+                    </p>
+                  )}
                 </div>
                 {p === 'custom' && (
                   <div className="mt-3">

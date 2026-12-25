@@ -1,151 +1,186 @@
-import { useMemo, useState } from 'react';
-import { RefreshCw, Search } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, KeyRound, X } from 'lucide-react';
 import { useStore } from '../store/store';
-import { PROVIDERS, fetchOpenRouterModels, looksLikeApiKey, API_KEY_AS_MODEL_MESSAGE } from '../core/providers/providers';
-import { btnGhost, inputCls, labelCls } from './ui';
+import { PROVIDERS, PROVIDER_ORDER, geminiKeyWarning } from '../core/providers/providers';
+import { btnPrimary, btnGhost, inputCls } from './ui';
 import { ModelLogo, ProviderLogo } from './logos';
 import type { ProviderId } from '../types';
 
-const fmt = (n: number) => (n === 0 ? '$0' : `$${n.toFixed(n < 1 ? 3 : 2)}`);
+const KEY_LINKS: Partial<Record<ProviderId, { url: string; label: string }>> = {
+  openrouter: { url: 'https://openrouter.ai/keys', label: 'Get free key' },
+  gemini: { url: 'https://aistudio.google.com/apikey', label: 'Get free key' },
+  openai: { url: 'https://platform.openai.com/api-keys', label: 'Get API key' },
+  anthropic: { url: 'https://console.anthropic.com/settings/keys', label: 'Get API key' },
+  deepseek: { url: 'https://platform.deepseek.com/api_keys', label: 'Get API key' },
+  mistral: { url: 'https://console.mistral.ai/api-keys', label: 'Get API key' },
+  groq: { url: 'https://console.groq.com/keys', label: 'Get API key' },
+};
 
-/** Provider + model selection with live OpenRouter catalogue and custom model IDs. */
-export default function ModelPicker({ compact = false, onPick }: { compact?: boolean; onPick?: () => void }) {
+const KEY_PLACEHOLDERS: Partial<Record<ProviderId, string>> = {
+  gemini: 'Paste Google AI Studio key (AIza...)',
+  openrouter: 'Paste OpenRouter key (sk-or-...)',
+  openai: 'Paste OpenAI key (sk-...)',
+  anthropic: 'Paste Anthropic key (sk-ant-...)',
+  deepseek: 'Paste DeepSeek key (sk-...)',
+  mistral: 'Paste Mistral API key',
+  groq: 'Paste Groq key (gsk_...)',
+};
+
+interface Pending { provider: ProviderId; model: string; label: string }
+
+/**
+ * Clean 1-click Chat model list grouped by provider. Advanced management
+ * (custom IDs, live catalogue) lives in #/models only. Clicking a model
+ * whose provider has a key selects it at once; otherwise a tiny connect
+ * modal asks for the key right here.
+ */
+export default function ModelPicker({ onPick, onFocusInput }: {
+  compact?: boolean;
+  onPick?: () => void;
+  onFocusInput?: () => void;
+}) {
   const s = useStore();
-  const [query, setQuery] = useState('');
-  const [freeOnly, setFreeOnly] = useState(false);
-  const [fetching, setFetching] = useState(false);
-  const [customId, setCustomId] = useState(s.settings.customModels[s.settings.provider] ?? '');
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [key, setKey] = useState('');
+  const [saving, setSaving] = useState(false);
+  const keyRef = useRef<HTMLInputElement>(null);
 
-  const live = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return s.liveModels
-      .filter((m) => (!freeOnly || m.free) && (!q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)))
-      .slice(0, 60);
-  }, [s.liveModels, query, freeOnly]);
+  useEffect(() => { if (pending) keyRef.current?.focus(); }, [pending]);
 
-  async function fetchLive() {
-    setFetching(true);
+  const hasKey = (p: ProviderId) => p === 'custom' || Boolean(s.apiKeys[p]?.trim());
+
+  function select(provider: ProviderId, model: string) {
+    s.setSettings({ provider, model, demoMode: false });
+    onPick?.();
+    onFocusInput?.();
+  }
+
+  function clickModel(provider: ProviderId, model: string, label: string) {
+    if (hasKey(provider)) select(provider, model);
+    else { setKey(''); setPending({ provider, model, label }); }
+  }
+
+  async function connect() {
+    if (!pending || !key.trim() || saving) return;
+    setSaving(true);
     try {
-      const models = await fetchOpenRouterModels();
-      s.setLiveModels(models);
-      s.toast(`Loaded ${models.length} live OpenRouter models (${models.filter((m) => m.free).length} free).`);
-    } catch (e) {
-      s.toast(e instanceof Error ? e.message : 'Could not fetch live models.');
+      await s.setApiKey(pending.provider, key.trim());
+      const { provider, model, label } = pending;
+      setPending(null);
+      setKey('');
+      select(provider, model);
+      s.toast(`${PROVIDERS[provider].label} connected — chat live with ${label}.`);
     } finally {
-      setFetching(false);
+      setSaving(false);
     }
   }
 
-  function pick(provider: ProviderId, model: string) {
-    s.setSettings({ provider, model, demoMode: false });
-    onPick?.();
-  }
+  const warning = pending?.provider === 'gemini' ? geminiKeyWarning(key) : null;
 
   return (
-    <div className="space-y-3">
-      <div className={`grid gap-3 ${compact ? '' : 'sm:grid-cols-2'}`}>
-        <div>
-          <label className={labelCls}>Provider</label>
-          <div className="flex items-center gap-2.5">
-            <ProviderLogo provider={s.settings.provider} size={32} />
-            <select className={`${inputCls} min-w-0 flex-1`} value={s.settings.provider}
-            onChange={(e) => {
-              const provider = e.target.value as ProviderId;
-              setCustomId(s.settings.customModels[provider] ?? '');
-              s.setSettings({ provider, model: s.settings.customModels[provider] || PROVIDERS[provider].models[0].id });
-            }}>
-              {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => (
-                <option key={p} value={p}>{PROVIDERS[p].label}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <div>
-          <label className={labelCls}>Model</label>
-          <div className="flex items-center gap-2.5">
-            <ModelLogo provider={s.settings.provider} modelId={s.settings.model} size={32} />
-            <select className={`${inputCls} min-w-0 flex-1`} value={s.settings.model}
-            onChange={(e) => s.setSettings({ model: e.target.value })}>
-            {!PROVIDERS[s.settings.provider].models.some((m) => m.id === s.settings.model) &&
-              !s.settings.customModelList.some((m) => m.provider === s.settings.provider && m.id === s.settings.model) && (
-              <option value={s.settings.model}>{s.settings.model}</option>
+    <>
+      <div className="max-h-[min(65vh,520px)] space-y-4 overflow-y-auto pr-1">
+        {PROVIDER_ORDER.map((p) => {
+          const connected = hasKey(p);
+          const models = [
+            ...PROVIDERS[p].models.filter(
+              (m) => !s.settings.disabledModels.includes(`${p}:${m.id}`)
+                || (s.settings.provider === p && s.settings.model === m.id)),
+            ...s.settings.customModelList
+              .filter((m) => m.provider === p
+                && (!s.settings.disabledModels.includes(`${p}:${m.id}`)
+                  || (s.settings.provider === p && s.settings.model === m.id)))
+              .map((m) => ({ id: m.id, label: `${m.label} (custom)`, free: false })),
+          ];
+          if (models.length === 0) return null;
+          return (
+            <div key={p}>
+              <div className="mb-1.5 flex items-center gap-2 px-1">
+                <ProviderLogo provider={p} size={22} />
+                <span className="text-xs font-semibold uppercase tracking-wide text-sub dark:text-slate-400">
+                  {PROVIDERS[p].label}
+                </span>
+                {connected
+                  ? <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-emerald2/10 px-2 py-0.5 text-[11px] font-semibold text-emerald2">● Connected</span>
+                  : <span className="ml-auto shrink-0 whitespace-nowrap rounded-full bg-canvas px-2 py-0.5 text-[11px] font-medium text-sub dark:bg-surface dark:text-slate-400">Needs key</span>}
+              </div>
+              <div className="space-y-0.5">
+                {models.map((m) => {
+                  const active = s.settings.provider === p && s.settings.model === m.id;
+                  return (
+                    <button key={m.id} onClick={() => clickModel(p, m.id, m.label)}
+                      className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-canvas dark:hover:bg-surface ${active ? 'bg-cobalt/10' : ''}`}>
+                      <ModelLogo provider={p} modelId={m.id} size={28} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{m.label}</span>
+                        <span className="block truncate font-mono text-[11px] text-sub dark:text-slate-500">{m.id}</span>
+                      </span>
+                      {m.free && (
+                        <span className="shrink-0 rounded-full bg-emerald2/10 px-2 py-0.5 text-[11px] font-semibold text-emerald2">FREE</span>
+                      )}
+                      {active && <Check size={16} strokeWidth={2} className="shrink-0 text-cobalt" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {pending && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
+          role="dialog" aria-modal="true" aria-label={`Connect ${PROVIDERS[pending.provider].label}`}
+          onClick={() => setPending(null)}>
+          <form
+            className="w-full max-w-sm rounded-2xl border border-line bg-white p-5 shadow-soft dark:border-white/10 dark:bg-elevated"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => { e.preventDefault(); void connect(); }}
+          >
+            <div className="flex items-start gap-3">
+              <ProviderLogo provider={pending.provider} size={36} />
+              <div className="min-w-0 flex-1">
+                <h2 className="font-semibold tracking-tight">Connect {PROVIDERS[pending.provider].label}</h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-sub dark:text-slate-400">
+                  Paste your {PROVIDERS[pending.provider].label} API key to start chatting with {pending.label}.
+                  Stored locally in your browser only.
+                </p>
+              </div>
+              <button type="button" aria-label="Close" onClick={() => setPending(null)}
+                className="shrink-0 rounded-lg p-1 text-sub hover:bg-canvas dark:hover:bg-surface">
+                <X size={16} strokeWidth={1.75} />
+              </button>
+            </div>
+            <input
+              ref={keyRef}
+              type="password"
+              autoComplete="new-password"
+              name="vaultmind-connect-api-key"
+              aria-label={`${PROVIDERS[pending.provider].label} API key`}
+              className={`${inputCls} mt-4 font-mono`}
+              placeholder={KEY_PLACEHOLDERS[pending.provider] ?? `Paste ${PROVIDERS[pending.provider].label} API key`}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+            {warning && (
+              <p role="alert" className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                {warning}
+              </p>
             )}
-            {PROVIDERS[s.settings.provider].models
-              .filter((m) => !s.settings.disabledModels.includes(`${s.settings.provider}:${m.id}`) || m.id === s.settings.model)
-              .map((m) => (
-              <option key={m.id} value={m.id}>{m.label}{m.free ? ' — $0' : ''}</option>
-            ))}
-            {s.settings.customModelList
-              .filter((m) => m.provider === s.settings.provider &&
-                (!s.settings.disabledModels.includes(`${m.provider}:${m.id}`) || m.id === s.settings.model))
-              .map((m) => (
-                <option key={m.id} value={m.id}>{m.label} (custom)</option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <label className={labelCls}>Custom Model ID ({PROVIDERS[s.settings.provider].label})</label>
-        <div className="flex gap-2">
-          <input className={`${inputCls} font-mono`} value={customId} onChange={(e) => setCustomId(e.target.value)}
-            autoComplete="off" name="vaultmind-custom-model-id"
-            placeholder="Type any newly released model ID…" />
-          <button className={btnGhost} disabled={!customId.trim()} onClick={() => {
-            const id = customId.trim();
-            if (looksLikeApiKey(id)) { s.toast(API_KEY_AS_MODEL_MESSAGE); return; }
-            s.addCustomModel({ provider: s.settings.provider, id, label: id });
-            s.setSettings({
-              model: id,
-              customModels: { ...s.settings.customModels, [s.settings.provider]: id },
-            });
-            s.toast(`Custom model set: ${id}`);
-            onPick?.();
-          }}>Use</button>
-        </div>
-      </div>
-
-      <div className="rounded-2xl border border-line p-3 dark:border-white/10">
-        <div className="flex flex-wrap items-center gap-2">
-          <button className={btnGhost} disabled={fetching} onClick={() => void fetchLive()}>
-            <RefreshCw size={15} strokeWidth={1.75} className={fetching ? 'animate-spin' : ''} />
-            {fetching ? 'Fetching…' : 'Fetch Live Models'}
-          </button>
-          <span className="text-xs text-sub dark:text-slate-500">OpenRouter public catalogue, no key needed</span>
-          <label className="ml-auto flex items-center gap-1.5 text-xs font-medium">
-            <input type="checkbox" checked={freeOnly} onChange={(e) => setFreeOnly(e.target.checked)} />
-            Free Only (:free)
-          </label>
-        </div>
-        {s.liveModels.length > 0 && (
-          <>
-            <div className="relative mt-3">
-              <Search size={14} strokeWidth={1.75} className="absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search live models…"
-                className="w-full rounded-xl border border-line bg-canvas py-2 pl-8 pr-3 text-sm outline-none focus:border-cobalt dark:border-white/10 dark:bg-surface" />
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <button type="submit" className={`${btnPrimary} shrink-0 whitespace-nowrap`} disabled={!key.trim() || saving}>
+                <KeyRound size={15} strokeWidth={1.75} /> Connect &amp; Use
+              </button>
+              {KEY_LINKS[pending.provider] && (
+                <a className={`${btnGhost} shrink-0 whitespace-nowrap`} href={KEY_LINKS[pending.provider]!.url}
+                  target="_blank" rel="noopener noreferrer">
+                  {KEY_LINKS[pending.provider]!.label}
+                </a>
+              )}
             </div>
-            <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
-              {live.map((m) => (
-                <button key={m.id} onClick={() => pick('openrouter', m.id)}
-                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-canvas dark:hover:bg-surface ${s.settings.provider === 'openrouter' && s.settings.model === m.id ? 'bg-cobalt/10' : ''}`}>
-                  <ModelLogo provider="openrouter" modelId={m.id} size={28} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{m.name}</span>
-                    <span className="block truncate font-mono text-[11px] text-sub dark:text-slate-500">{m.id}</span>
-                  </span>
-                  {m.free
-                    ? <span className="shrink-0 rounded-full bg-emerald2/10 px-2 py-0.5 text-[11px] font-semibold text-emerald2">FREE</span>
-                    : <span className="shrink-0 font-mono text-[11px] tabular-nums text-sub dark:text-slate-400">
-                        {fmt(m.promptPer1M)} / {fmt(m.completionPer1M)} per 1M
-                      </span>}
-                </button>
-              ))}
-              {live.length === 0 && <p className="px-3 py-2 text-sm text-sub">No models match.</p>}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
+          </form>
+        </div>
+      )}
+    </>
   );
 }

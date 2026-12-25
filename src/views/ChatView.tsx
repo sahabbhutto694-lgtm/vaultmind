@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { useStore, allSkills } from '../store/store';
 import { SafeMarkdown, btnPrimary, btnGhost } from '../components/ui';
-import { PROVIDERS, streamChat, streamDemo, estimateTokens, estimateCostEur, toHistory, formatCost, type MessagePart } from '../core/providers/providers';
+import { PROVIDERS, geminiKeyWarning, streamChat, streamDemo, estimateTokens, estimateCostEur, toHistory, formatCost, type MessagePart } from '../core/providers/providers';
 import { maskPii, restorePii } from '../core/pii/pii';
 import { readDocumentLocally, optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown, downloadText, attachmentKind, formatBytes, fileToBase64, type AttachmentKind } from '../core/plugins/plugins';
 import ModelPicker from '../components/ModelPicker';
@@ -71,6 +71,7 @@ export default function ChatView() {
   const [inlineKey, setInlineKey] = useState('');
   const [savingKey, setSavingKey] = useState(false);
   const bannerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     try {
       const draft = localStorage.getItem('vaultmind-prompt-draft');
@@ -456,6 +457,11 @@ export default function ChatView() {
                 </a>
               )}
             </form>
+            {s.settings.provider === 'gemini' && geminiKeyWarning(inlineKey) && (
+              <p role="alert" className="mt-2 text-xs leading-relaxed text-amber-800 dark:text-amber-300">
+                {geminiKeyWarning(inlineKey)}
+              </p>
+            )}
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
               <button
                 className="shrink-0 whitespace-nowrap px-1 py-1 text-xs font-medium text-cobalt hover:underline"
@@ -526,6 +532,7 @@ export default function ChatView() {
             </div>
           )}
           <textarea
+            ref={inputRef}
             value={input}
             onChange={(e) => { setInput(e.target.value); setSlashOpen(e.target.value === '/'); }}
             onKeyDown={(e) => {
@@ -600,7 +607,7 @@ export default function ChatView() {
                 <>
                   <button aria-label="Close model picker" className="fixed inset-0 z-40 cursor-default" onClick={() => setModelOpen(false)} />
                   <div className="absolute bottom-full right-0 z-50 mb-2 w-[min(92vw,420px)] rounded-2xl border border-line bg-white p-4 shadow-soft dark:border-white/10 dark:bg-elevated">
-                    <ModelPicker compact onPick={() => setModelOpen(false)} />
+                    <ModelPicker compact onPick={() => setModelOpen(false)} onFocusInput={() => setTimeout(() => inputRef.current?.focus(), 0)} />
                   </div>
                 </>
               )}

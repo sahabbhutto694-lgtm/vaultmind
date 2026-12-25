@@ -133,10 +133,19 @@ export function sanitizeModelId(provider: ProviderId, model: string): string {
   return isValidModelId(model) ? model.trim() : cleanDefaultModel(provider);
 }
 
-/** Native Gemini generateContent URL: strips models/ prefix, encodes key. */
+export const GEMINI_KEY_WARNING =
+  'Google Gemini requires a free AI Studio API key starting with AIza... (get one at aistudio.google.com/apikey).';
+
+/** Warning when a non-AIza token (e.g. an AQ. Google Cloud token) is pasted as a Gemini key. */
+export function geminiKeyWarning(key: string): string | null {
+  const v = key.trim();
+  return v && !v.startsWith('AIza') ? GEMINI_KEY_WARNING : null;
+}
+
+/** Native Gemini generateContent URL: strips models/ prefix, trims + encodes key. */
 export function geminiGenerateContentUrl(model: string, apiKey: string): string {
   const cleanModelId = model.trim().replace(/^models\//, '');
-  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModelId)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
 }
 
 export function formatContext(n?: number): string {
