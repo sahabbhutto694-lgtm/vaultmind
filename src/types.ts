@@ -41,6 +41,9 @@ export interface SavedPrompt {
   id: string;
   title: string;
   body: string;
+  description?: string;
+  tags?: string[];
+  favorite?: boolean;
 }
 
 export interface PluginState {
@@ -82,7 +85,8 @@ export interface Settings {
   model: string;
   customBaseUrl: string;
   demoMode: boolean;
-  currency: 'EUR' | 'USD';
+  currency: 'EUR' | 'USD' | 'GBP';
+  stream: boolean;
   customPiiTerms: string;
   customModels: Partial<Record<ProviderId, string>>;
   /** Global generation defaults (Models → Global Settings). */

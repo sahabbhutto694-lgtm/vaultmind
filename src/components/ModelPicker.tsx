@@ -3,6 +3,7 @@ import { RefreshCw, Search } from 'lucide-react';
 import { useStore } from '../store/store';
 import { PROVIDERS, fetchOpenRouterModels } from '../core/providers/providers';
 import { btnGhost, inputCls, labelCls } from './ui';
+import { ModelLogo, ProviderLogo } from './logos';
 import type { ProviderId } from '../types';
 
 const fmt = (n: number) => (n === 0 ? '$0' : `$${n.toFixed(n < 1 ? 3 : 2)}`);
@@ -45,20 +46,25 @@ export default function ModelPicker({ compact = false, onPick }: { compact?: boo
       <div className={`grid gap-3 ${compact ? '' : 'sm:grid-cols-2'}`}>
         <div>
           <label className={labelCls}>Provider</label>
-          <select className={inputCls} value={s.settings.provider}
+          <div className="flex items-center gap-2.5">
+            <ProviderLogo provider={s.settings.provider} size={32} />
+            <select className={`${inputCls} min-w-0 flex-1`} value={s.settings.provider}
             onChange={(e) => {
               const provider = e.target.value as ProviderId;
               setCustomId(s.settings.customModels[provider] ?? '');
               s.setSettings({ provider, model: s.settings.customModels[provider] || PROVIDERS[provider].models[0].id });
             }}>
-            {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => (
-              <option key={p} value={p}>{PROVIDERS[p].label}</option>
-            ))}
-          </select>
+              {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => (
+                <option key={p} value={p}>{PROVIDERS[p].label}</option>
+              ))}
+            </select>
+          </div>
         </div>
         <div>
           <label className={labelCls}>Model</label>
-          <select className={inputCls} value={s.settings.model}
+          <div className="flex items-center gap-2.5">
+            <ModelLogo provider={s.settings.provider} modelId={s.settings.model} size={32} />
+            <select className={`${inputCls} min-w-0 flex-1`} value={s.settings.model}
             onChange={(e) => s.setSettings({ model: e.target.value })}>
             {!PROVIDERS[s.settings.provider].models.some((m) => m.id === s.settings.model) &&
               !s.settings.customModelList.some((m) => m.provider === s.settings.provider && m.id === s.settings.model) && (
@@ -73,9 +79,10 @@ export default function ModelPicker({ compact = false, onPick }: { compact?: boo
               .filter((m) => m.provider === s.settings.provider &&
                 (!s.settings.disabledModels.includes(`${m.provider}:${m.id}`) || m.id === s.settings.model))
               .map((m) => (
-              <option key={m.id} value={m.id}>{m.label} (custom)</option>
-            ))}
-          </select>
+                <option key={m.id} value={m.id}>{m.label} (custom)</option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 
@@ -119,7 +126,8 @@ export default function ModelPicker({ compact = false, onPick }: { compact?: boo
             <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
               {live.map((m) => (
                 <button key={m.id} onClick={() => pick('openrouter', m.id)}
-                  className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm hover:bg-canvas dark:hover:bg-surface ${s.settings.provider === 'openrouter' && s.settings.model === m.id ? 'bg-cobalt/10' : ''}`}>
+                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm hover:bg-canvas dark:hover:bg-surface ${s.settings.provider === 'openrouter' && s.settings.model === m.id ? 'bg-cobalt/10' : ''}`}>
+                  <ModelLogo provider="openrouter" modelId={m.id} size={28} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{m.name}</span>
                     <span className="block truncate font-mono text-[11px] text-sub dark:text-slate-500">{m.id}</span>

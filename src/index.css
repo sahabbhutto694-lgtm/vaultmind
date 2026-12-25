@@ -37,3 +37,14 @@ body { @apply bg-canvas text-ink antialiased dark:bg-night dark:text-gray-100; }
   body { background: #fff !important; color: #111318 !important; }
   main { overflow: visible !important; padding-bottom: 0 !important; }
 }
+
+/* Dark-mode polish: native controls + subtle scrollbars */
+.dark { color-scheme: dark; }
+.dark input[type='checkbox'], .dark input[type='radio'] { accent-color: #6366f1; }
+input[type='checkbox'], input[type='radio'] { accent-color: #4f46e5; }
+.dark .vm-scroll, .dark pre, .dark .vm-md pre { scrollbar-color: rgba(255,255,255,.18) transparent; }
+.dark ::-webkit-scrollbar { width: 10px; height: 10px; }
+.dark ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+.dark ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: rgba(17,19,24,.18); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }

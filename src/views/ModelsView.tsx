@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Check, Copy, Eye, KeyRound, LayoutGrid, Lock, LockOpen, Plus, Puzzle,
-  RefreshCw, RotateCcw, Search, Settings, ShieldCheck, Trash2,
+  Activity, Check, Copy, Eye, KeyRound, LayoutGrid, Lock, LockOpen, Plus, Puzzle,
+  RefreshCw, RotateCcw, Search, Settings as SettingsIcon, ShieldCheck, Trash2,
 } from 'lucide-react';
 import { useStore } from '../store/store';
 import {
@@ -10,10 +10,46 @@ import {
 import {
   Modal, StatusDot, Toggle, btnGhost, btnPrimary, inputCls, labelCls,
 } from '../components/ui';
-import type { ModelParams, ProviderId } from '../types';
+import { ModelLogo, ProviderLogo } from '../components/logos';
+import type { ModelParams, ProviderId, Settings } from '../types';
 
 type Tab = 'models' | 'keys' | 'global';
-type InspectorTab = 'overview' | 'parameters';
+
+/** Providers listed in the Models tab left column (the rest live in API Keys). */
+const MODELS_TAB_PROVIDERS: ProviderId[] = ['openrouter', 'openai', 'anthropic', 'gemini', 'custom'];
+
+const PROVIDER_DISPLAY: Partial<Record<ProviderId, string>> = {
+  anthropic: 'Anthropic Claude',
+  gemini: 'Google Gemini',
+  custom: 'Custom / Ollama',
+};
+const providerLabel = (p: ProviderId) => PROVIDER_DISPLAY[p] ?? PROVIDERS[p].label;
+
+/**
+ * Per-model system-prompt overrides, key = `${provider}:${modelId}`.
+ * Kept in localStorage (not in Settings) so the type file stays untouched.
+ */
+export const MODEL_SYSTEM_KEY = 'vaultmind-model-system';
+
+export function readModelSystemPrompt(modelKey: string): string {
+  try {
+    const raw = localStorage.getItem(MODEL_SYSTEM_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    return map[modelKey] ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function loadModelSystem(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(MODEL_SYSTEM_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    return map && typeof map === 'object' ? map : {};
+  } catch {
+    return {};
+  }
+}
 
 interface CatalogueModel {
   key: string;
@@ -31,30 +67,6 @@ interface CatalogueModel {
   reasoning: boolean;
   isNew: boolean;
   source: 'built-in' | 'custom' | 'live';
-}
-
-const PROVIDER_BADGE: Record<ProviderId, string> = {
-  openrouter: 'bg-violet-100 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300',
-  openai: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
-  anthropic: 'bg-orange-100 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300',
-  gemini: 'bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300',
-  deepseek: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300',
-  mistral: 'bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300',
-  groq: 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
-  custom: 'bg-slate-200 text-slate-700 dark:bg-white/10 dark:text-slate-300',
-};
-
-function ProviderBadge({ provider, size = 'md' }: { provider: ProviderId; size?: 'md' | 'lg' }) {
-  return (
-    <span
-      aria-hidden
-      className={`flex shrink-0 items-center justify-center rounded-lg font-semibold ${PROVIDER_BADGE[provider]} ${
-        size === 'lg' ? 'h-10 w-10 text-base' : 'h-8 w-8 text-sm'
-      }`}
-    >
-      {PROVIDERS[provider].label.charAt(0)}
-    </span>
-  );
 }
 
 function Pill({ children, tone = 'muted' }: { children: React.ReactNode; tone?: 'muted' | 'free' | 'new' | 'on' }) {
@@ -109,7 +121,6 @@ function Slider({ label, value, display, min, max, step, onChange, hint }: {
 export default function ModelsView() {
   const s = useStore();
   const [tab, setTab] = useState<Tab>('models');
-  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('overview');
   const [providerFilter, setProviderFilter] = useState<'all' | ProviderId>('all');
   const [search, setSearch] = useState('');
   const [freeOnly, setFreeOnly] = useState(false);
@@ -119,6 +130,9 @@ export default function ModelsView() {
   const [focusProvider, setFocusProvider] = useState<ProviderId | null>(null);
   const [passphrase, setPassphrase] = useState('');
   const [copied, setCopied] = useState(false);
+  const [modelSystem, setModelSystem] = useState<Record<string, string>>(loadModelSystem);
+  const [testing, setTesting] = useState<Partial<Record<ProviderId, boolean>>>({});
+  const [testResult, setTestResult] = useState<Partial<Record<ProviderId, { ok: boolean; msg: string }>>>({});
 
   // Add-custom-model form
   const [formProvider, setFormProvider] = useState<ProviderId>('openrouter');
@@ -296,10 +310,67 @@ export default function ModelsView() {
     }
   }
 
+  function setModelSystemPrompt(key: string, value: string) {
+    setModelSystem((prev) => {
+      const next = { ...prev };
+      if (value.trim()) next[key] = value;
+      else delete next[key];
+      try { localStorage.setItem(MODEL_SYSTEM_KEY, JSON.stringify(next)); } catch { /* storage full/blocked */ }
+      return next;
+    });
+  }
+
+  /** Ping the provider's models endpoint with the saved key (browser → provider only). */
+  async function testConnection(p: ProviderId) {
+    const key = (s.apiKeys[p] ?? '').trim();
+    setTesting((t) => ({ ...t, [p]: true }));
+    setTestResult((r) => ({ ...r, [p]: undefined }));
+    try {
+      let res: Response;
+      if (p === 'anthropic') {
+        res = await fetch('https://api.anthropic.com/v1/models', {
+          headers: {
+            'x-api-key': key,
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true',
+          },
+        });
+      } else if (p === 'gemini') {
+        res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+      } else if (p === 'openrouter') {
+        res = await fetch('https://openrouter.ai/api/v1/auth/key', {
+          headers: { Authorization: `Bearer ${key}` },
+        });
+      } else {
+        const base = (p === 'custom' ? s.settings.customBaseUrl : PROVIDERS[p].baseUrl ?? '').replace(/\/$/, '');
+        if (!base) throw new Error('No base URL set for this provider.');
+        res = await fetch(`${base}/models`, {
+          headers: key ? { Authorization: `Bearer ${key}` } : {},
+        });
+      }
+      if (res.ok) {
+        setTestResult((r) => ({ ...r, [p]: { ok: true, msg: 'Connection OK — key accepted.' } }));
+      } else if (res.status === 401 || res.status === 403) {
+        setTestResult((r) => ({ ...r, [p]: { ok: false, msg: `Key rejected (${res.status}). Check the key and try again.` } }));
+      } else {
+        setTestResult((r) => ({ ...r, [p]: { ok: false, msg: `Provider answered ${res.status}.` } }));
+      }
+    } catch (e) {
+      setTestResult((r) => ({
+        ...r,
+        [p]: { ok: false, msg: e instanceof Error ? `Could not reach provider: ${e.message}` : 'Could not reach provider.' },
+      }));
+    } finally {
+      setTesting((t) => ({ ...t, [p]: false }));
+    }
+  }
+
   function fmtPrice(usdPer1M: number): string {
     if (usdPer1M === 0) return 'Free';
-    const symbol = s.settings.currency === 'EUR' ? '€' : '$';
-    const v = s.settings.currency === 'EUR' ? usdPer1M * 0.92 : usdPer1M;
+    // GBP is cast in until the Settings currency type grows a 'GBP' member.
+    const currency = s.settings.currency as 'EUR' | 'USD' | 'GBP';
+    const symbol = currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '$';
+    const v = currency === 'EUR' ? usdPer1M * 0.92 : currency === 'GBP' ? usdPer1M * 0.79 : usdPer1M;
     const text = v >= 0.1 ? v.toFixed(2) : v.toFixed(3).replace(/0$/, '');
     return `${symbol}${text}`;
   }
@@ -316,6 +387,17 @@ export default function ModelsView() {
     selected != null &&
     JSON.stringify(draftParams) !== JSON.stringify(savedParams ?? globalParams);
 
+  const selectedPricing = !selected
+    ? '—'
+    : selected.free
+      ? 'FREE'
+      : selected.promptPer1M != null || selected.completionPer1M != null
+        ? `${fmtPrice(selected.promptPer1M ?? 0)} in · ${fmtPrice(selected.completionPer1M ?? 0)} out / 1M`
+        : selected.pricePer1M != null
+          ? `≈ ${fmtPrice(selected.pricePer1M)} / 1M`
+          : 'Pricing —';
+  const streamOn = (s.settings as Settings & { stream?: boolean }).stream ?? true;
+
   return (
     <div className="mx-auto w-full max-w-[1440px] px-4 py-6">
       {/* Header */}
@@ -326,15 +408,12 @@ export default function ModelsView() {
             Manage models, API connections, and default parameters
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button className={btnGhost} onClick={() => void fetchLive()} disabled={fetching}>
-            <RefreshCw size={15} strokeWidth={1.75} className={fetching ? 'animate-spin' : ''} />
-            {fetching ? 'Fetching models…' : 'Fetch Live OpenRouter Models'}
-          </button>
-          <button className={btnPrimary} onClick={() => setAddOpen(true)}>
-            <Plus size={15} strokeWidth={1.75} /> Add Custom Model
-          </button>
-        </div>
+        <button
+          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white shadow-soft hover:bg-blue-700"
+          onClick={() => setAddOpen(true)}
+        >
+          <Plus size={16} strokeWidth={2} /> Add custom model
+        </button>
       </div>
 
       {/* Sub-tabs */}
@@ -356,8 +435,8 @@ export default function ModelsView() {
                   : 'hover:bg-canvas dark:hover:bg-white/5'
               }`}
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-canvas text-sub dark:bg-white/5 dark:text-slate-300">
-                <LayoutGrid size={16} strokeWidth={1.75} />
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-canvas text-sub ring-1 ring-black/5 dark:bg-white/5 dark:text-slate-300 dark:ring-white/10">
+                <LayoutGrid size={15} strokeWidth={1.75} />
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate">All models</span>
@@ -367,7 +446,7 @@ export default function ModelsView() {
               </span>
             </button>
             <div className="my-1.5 border-t border-line dark:border-white/10" />
-            {PROVIDER_ORDER.map((p) => {
+            {MODELS_TAB_PROVIDERS.map((p) => {
               const c = counts.per.get(p)!;
               const hasKey = Boolean(s.apiKeys[p]?.trim());
               const connected = hasKey || p === 'custom' || c.enabled > 0;
@@ -384,17 +463,17 @@ export default function ModelsView() {
                       : 'hover:bg-canvas dark:hover:bg-white/5'
                   }`}
                 >
-                  <ProviderBadge provider={p} />
+                  <ProviderLogo provider={p} size={32} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">{PROVIDERS[p].label}</span>
+                    <span className="block truncate">{providerLabel(p)}</span>
                     <span className="block text-xs tabular-nums text-sub dark:text-slate-500">
                       {c.enabled}/{c.total} enabled
                     </span>
                   </span>
                   <StatusDot on={connected} />
                   <button
-                    aria-label={`API key settings for ${PROVIDERS[p].label}`}
-                    title={`API key settings for ${PROVIDERS[p].label}`}
+                    aria-label={`API key settings for ${providerLabel(p)}`}
+                    title={`API key settings for ${providerLabel(p)}`}
                     className="shrink-0 rounded-lg p-1.5 text-sub hover:bg-white hover:text-ink dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -402,7 +481,7 @@ export default function ModelsView() {
                       setTab('keys');
                     }}
                   >
-                    <Settings size={15} strokeWidth={1.75} />
+                    <SettingsIcon size={15} strokeWidth={1.75} />
                   </button>
                 </div>
               );
@@ -425,16 +504,16 @@ export default function ModelsView() {
                   onChange={(e) => setSearch(e.target.value)}
                 />
               </div>
-              <button
-                aria-pressed={freeOnly}
-                onClick={() => setFreeOnly((v) => !v)}
-                className={`rounded-full border px-3.5 py-2 font-mono text-xs font-medium transition-colors ${
-                  freeOnly
-                    ? 'border-emerald2 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300'
-                    : 'border-line bg-white text-sub hover:bg-canvas dark:border-white/10 dark:bg-surface dark:text-slate-400 dark:hover:bg-elevated'
-                }`}
-              >
-                :free only
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <span className="flex items-center gap-2 text-sm font-medium">
+                <Toggle on={freeOnly} label="Free Only" onChange={setFreeOnly} />
+                Free Only
+                <span className="font-mono text-[11px] font-normal text-sub dark:text-slate-500">:free</span>
+              </span>
+              <button className={`${btnGhost} ml-auto`} onClick={() => void fetchLive()} disabled={fetching}>
+                <RefreshCw size={15} strokeWidth={1.75} className={fetching ? 'animate-spin' : ''} />
+                {fetching ? 'Fetching…' : 'Fetch Live Models'}
               </button>
             </div>
             <p className="mt-2.5 px-1 text-xs tabular-nums text-sub dark:text-slate-500">
@@ -460,16 +539,16 @@ export default function ModelsView() {
                         : 'border-transparent hover:bg-canvas dark:hover:bg-white/5'
                     } ${enabled ? '' : 'opacity-60'}`}
                   >
-                    <ProviderBadge provider={m.provider} />
+                    <ModelLogo provider={m.provider} modelId={m.id} size={32} />
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span className="truncate text-sm font-medium">{m.label}</span>
-                        {m.free && <Pill tone="free">Free</Pill>}
+                        {m.free && <Pill tone="free">FREE</Pill>}
                         {m.isNew && <Pill tone="new">New</Pill>}
                         {isDefault && <Pill tone="on">Default</Pill>}
                       </span>
                       <span className="mt-0.5 block truncate font-mono text-[11px] text-sub dark:text-slate-500">
-                        {PROVIDERS[m.provider].label} · {m.id}
+                        {providerLabel(m.provider)} · {m.id}
                       </span>
                     </span>
                     <span className="hidden shrink-0 font-mono text-xs tabular-nums text-sub dark:text-slate-400 sm:block">
@@ -512,17 +591,19 @@ export default function ModelsView() {
             {selected ? (
               <>
                 <div className="flex items-start gap-3">
-                  <ProviderBadge provider={selected.provider} size="lg" />
+                  <ModelLogo provider={selected.provider} modelId={selected.id} size={32} />
                   <div className="min-w-0 flex-1">
                     <h2 className="break-words text-base font-semibold leading-snug tracking-tight">
                       {selected.label}
                     </h2>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
-                      <Pill>{PROVIDERS[selected.provider].label}</Pill>
-                      {selected.free && <Pill tone="free">Free</Pill>}
+                      <Pill>{providerLabel(selected.provider)}</Pill>
+                      {selected.free && <Pill tone="free">FREE</Pill>}
                       {selected.isNew && <Pill tone="new">New</Pill>}
                       {selected.source === 'custom' && <Pill>Custom</Pill>}
                       {selected.source === 'live' && <Pill>Live</Pill>}
+                      <Pill>{selected.contextLength ? `${formatContext(selected.contextLength)} context` : 'Context —'}</Pill>
+                      <Pill>{selectedPricing}</Pill>
                     </div>
                   </div>
                 </div>
@@ -543,17 +624,7 @@ export default function ModelsView() {
                   </button>
                 )}
 
-                <div className="mt-4 inline-flex gap-1 rounded-full border border-line bg-canvas p-1 dark:border-white/10 dark:bg-surface">
-                  <button className={tabBtn(inspectorTab === 'overview')} onClick={() => setInspectorTab('overview')}>
-                    Overview
-                  </button>
-                  <button className={tabBtn(inspectorTab === 'parameters')} onClick={() => setInspectorTab('parameters')}>
-                    Parameters
-                  </button>
-                </div>
-
-                {inspectorTab === 'overview' ? (
-                  <div className="mt-4">
+                <div className="mt-4">
                     <p className="text-sm leading-relaxed text-sub dark:text-slate-400">
                       {selected.description || 'No description available for this model.'}
                     </p>
@@ -579,7 +650,7 @@ export default function ModelsView() {
                       </div>
                       <div className="flex items-baseline justify-between gap-3">
                         <dt className="text-sub dark:text-slate-400">Provider</dt>
-                        <dd className="font-medium">{PROVIDERS[selected.provider].label}</dd>
+                        <dd className="font-medium">{providerLabel(selected.provider)}</dd>
                       </div>
                       <div className="flex items-baseline justify-between gap-3">
                         <dt className="text-sub dark:text-slate-400">Context</dt>
@@ -591,15 +662,7 @@ export default function ModelsView() {
                       </div>
                       <div className="flex items-baseline justify-between gap-3">
                         <dt className="text-sub dark:text-slate-400">Pricing / 1M tokens</dt>
-                        <dd className="text-right font-mono tabular-nums">
-                          {selected.free
-                            ? 'Free'
-                            : selected.promptPer1M != null || selected.completionPer1M != null
-                              ? `${fmtPrice(selected.promptPer1M ?? 0)} in · ${fmtPrice(selected.completionPer1M ?? 0)} out`
-                              : selected.pricePer1M != null
-                                ? `≈ ${fmtPrice(selected.pricePer1M)}`
-                                : '—'}
-                        </dd>
+                        <dd className="text-right font-mono tabular-nums">{selectedPricing}</dd>
                       </div>
                       <div className="flex items-baseline justify-between gap-3">
                         <dt className="text-sub dark:text-slate-400">Status</dt>
@@ -645,14 +708,17 @@ export default function ModelsView() {
                         <Trash2 size={15} strokeWidth={1.75} /> Remove custom model
                       </button>
                     )}
-                  </div>
-                ) : (
-                  <div className="mt-4 space-y-5">
-                    <p className="text-xs text-sub dark:text-slate-500">
+                </div>
+
+                <div className="mt-6 space-y-5 border-t border-line pt-5 dark:border-white/10">
+                    <div>
+                      <h3 className="text-sm font-semibold tracking-tight">Parameters</h3>
+                      <p className="mt-1 text-xs text-sub dark:text-slate-500">
                       {savedParams
                         ? 'This model has its own parameter override.'
                         : 'Using the global defaults — saving creates an override for this model only.'}
-                    </p>
+                      </p>
+                    </div>
                     <Slider
                       label="Temperature"
                       value={draftParams.temperature}
@@ -705,8 +771,24 @@ export default function ModelsView() {
                     {paramsDirty && (
                       <p className="text-xs text-amber-700 dark:text-amber-400">Unsaved changes.</p>
                     )}
-                  </div>
-                )}
+                    <div>
+                      <label className={labelCls} htmlFor="model-system-prompt">
+                        System Prompt override
+                      </label>
+                      <textarea
+                        id="model-system-prompt"
+                        className={`${inputCls} min-h-[96px] resize-y`}
+                        rows={4}
+                        placeholder="Leave empty to use the global system prompt…"
+                        value={modelSystem[selected.key] ?? ''}
+                        onChange={(e) => setModelSystemPrompt(selected.key, e.target.value)}
+                      />
+                      <p className="mt-1.5 text-xs text-sub dark:text-slate-500">
+                        Only for {selected.label}. Saved in this browser
+                        (<span className="font-mono">{MODEL_SYSTEM_KEY}</span>); empty = global system prompt.
+                      </p>
+                    </div>
+                </div>
               </>
             ) : (
               <p className="text-sm text-sub dark:text-slate-400">Select a model to inspect it.</p>
@@ -738,12 +820,12 @@ export default function ModelsView() {
                 className={`${cardCls} p-4 ${focusProvider === p ? 'ring-2 ring-cobalt' : ''}`}
               >
                 <div className="flex items-center gap-2.5">
-                  <ProviderBadge provider={p} />
-                  <h2 className="min-w-0 flex-1 truncate font-medium tracking-tight">{PROVIDERS[p].label}</h2>
+                  <ProviderLogo provider={p} size={32} />
+                  <h2 className="min-w-0 flex-1 truncate font-medium tracking-tight">{providerLabel(p)}</h2>
                   <StatusDot on={Boolean(s.apiKeys[p]?.trim()) || p === 'custom'} />
                 </div>
                 <div className="mt-3">
-                  <label className={labelCls} htmlFor={`apikey-${p}`}>{PROVIDERS[p].label} key</label>
+                  <label className={labelCls} htmlFor={`apikey-${p}`}>{providerLabel(p)} key</label>
                   <input
                     id={`apikey-${p}`}
                     type="password"
@@ -773,6 +855,29 @@ export default function ModelsView() {
                     </p>
                   </div>
                 )}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    className={btnGhost}
+                    disabled={s.vaultLocked || testing[p] || (p !== 'custom' && !s.apiKeys[p]?.trim())}
+                    onClick={() => void testConnection(p)}
+                  >
+                    <Activity size={15} strokeWidth={1.75} className={testing[p] ? 'animate-pulse' : ''} />
+                    {testing[p] ? 'Testing…' : 'Test connection'}
+                  </button>
+                  {testResult[p] && (
+                    <span
+                      role="status"
+                      className={`flex items-center gap-1.5 text-xs font-medium ${
+                        testResult[p]!.ok
+                          ? 'text-emerald-700 dark:text-emerald-300'
+                          : 'text-red-600 dark:text-red-400'
+                      }`}
+                    >
+                      {testResult[p]!.ok && <Check size={13} strokeWidth={2} />}
+                      {testResult[p]!.msg}
+                    </span>
+                  )}
+                </div>
               </section>
             ))}
           </div>
@@ -844,6 +949,65 @@ export default function ModelsView() {
       {tab === 'global' && (
         <div className="mt-4 max-w-3xl space-y-4">
           <section className={`${cardCls} p-5`}>
+            <h2 className="font-medium tracking-tight">Default model</h2>
+            <div className="mt-3 flex items-center gap-3">
+              <ModelLogo provider={s.settings.provider} modelId={s.settings.model} size={32} />
+              <div className="min-w-0 flex-1">
+                <label className={labelCls} htmlFor="default-model">Model for new chats</label>
+                <select
+                  id="default-model"
+                  className={inputCls}
+                  value={`${s.settings.provider}:${s.settings.model}`}
+                  onChange={(e) => {
+                    const [provider, ...rest] = e.target.value.split(':');
+                    s.setSettings({ provider: provider as ProviderId, model: rest.join(':') });
+                  }}
+                >
+                  {!catalogue.some((m) => m.key === `${s.settings.provider}:${s.settings.model}`) && (
+                    <option value={`${s.settings.provider}:${s.settings.model}`}>
+                      {providerLabel(s.settings.provider)} · {s.settings.model}
+                    </option>
+                  )}
+                  {catalogue.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {providerLabel(m.provider)} · {m.label}{m.free ? ' — FREE' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="mt-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium">Demo mode</p>
+                  <p className="text-xs text-sub dark:text-slate-500">
+                    Simulated replies, no API key needed. Turn off to use your real models.
+                  </p>
+                </div>
+                <Toggle
+                  on={s.settings.demoMode}
+                  label="Demo mode"
+                  onChange={(v) => s.setSettings({ demoMode: v })}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium">Stream responses</p>
+                  <p className="text-xs text-sub dark:text-slate-500">
+                    Show tokens as they arrive instead of waiting for the full reply.
+                  </p>
+                </div>
+                <Toggle
+                  on={streamOn}
+                  label="Stream responses"
+                  onChange={(v) =>
+                    s.setSettings({ stream: v } as Partial<Settings> & { stream: boolean })}
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className={`${cardCls} p-5`}>
             <h2 className="font-medium tracking-tight">Generation defaults</h2>
             <p className="mt-1 text-sm text-sub dark:text-slate-400">
               Applied to every model that does not have its own parameter override. Changes save immediately.
@@ -903,10 +1067,13 @@ export default function ModelsView() {
               id="currency"
               className={`${inputCls} max-w-xs`}
               value={s.settings.currency}
-              onChange={(e) => s.setSettings({ currency: e.target.value as 'EUR' | 'USD' })}
+              onChange={(e) =>
+                // GBP cast in until the Settings currency type grows a 'GBP' member.
+                s.setSettings({ currency: e.target.value as 'EUR' | 'USD' | 'GBP' } as Partial<Settings>)}
             >
               <option value="EUR">€ EUR</option>
               <option value="USD">$ USD</option>
+              <option value="GBP">£ GBP</option>
             </select>
             <p className="mt-2 text-xs text-sub dark:text-slate-500">
               Used for model pricing and cost estimates.

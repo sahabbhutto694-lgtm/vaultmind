@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import type { ApiKeys, Chat, CustomModel, Folder, McpServer, ModelParams, PluginKey, PluginState, ProviderId, SavedPrompt, Settings, Skill } from '../types';
-import { PREINSTALLED_PLUGINS } from '../core/plugins/plugins';
 import { uid } from '../types';
 import { BUILT_IN_SKILLS } from '../core/skills/skills';
 import { kvGet, kvSet, kvClear } from '../core/storage/db';
@@ -53,7 +52,8 @@ interface State extends Persisted {
   deleteChat: (id: string) => void;
   addFolder: (name: string, instructions: string) => void;
   deleteFolder: (id: string) => void;
-  addPrompt: (title: string, body: string) => void;
+  addPrompt: (title: string, body: string, extra?: { description?: string; tags?: string[]; favorite?: boolean }) => void;
+  updatePrompt: (id: string, patch: Partial<SavedPrompt>) => void;
   deletePrompt: (id: string) => void;
   toggleSkill: (id: string) => void;
   setActiveSkill: (id: string | null) => void;
@@ -87,6 +87,7 @@ const defaultSettings: Settings = {
   customBaseUrl: 'http://localhost:11434/v1',
   demoMode: false,
   currency: 'EUR',
+  stream: true,
   customPiiTerms: '',
   customModels: {},
   temperature: 0.7,
@@ -96,18 +97,18 @@ const defaultSettings: Settings = {
   modelParams: {},
   disabledModels: [],
   customModelList: [],
-  installedPlugins: [...PREINSTALLED_PLUGINS],
+  installedPlugins: [],
   mcpServers: [],
   density: 'comfortable',
   optimizerPrompt: '',
 };
 
 const defaultPlugins: PluginState = {
-  piiShield: true,
-  docReader: true,
-  artifacts: true,
-  githubReader: true,
-  promptOptimizer: true,
+  piiShield: false,
+  docReader: false,
+  artifacts: false,
+  githubReader: false,
+  promptOptimizer: false,
   mermaid: false,
   chatExport: false,
   structuredOutput: false,
@@ -137,7 +138,7 @@ export const useStore = create<State>((set, get) => {
 
   return {
     loaded: false,
-    chats: [], folders: [], customSkills: [], enabledSkillIds: BUILT_IN_SKILLS.map((s) => s.id),
+    chats: [], folders: [], customSkills: [], enabledSkillIds: [],
     activeSkillId: null, prompts: [], plugins: defaultPlugins, settings: defaultSettings,
     plainKeys: undefined, encryptedKeys: null,
     activeChatId: null, apiKeys: {}, vaultPassphrase: null, vaultLocked: false,
@@ -151,7 +152,7 @@ export const useStore = create<State>((set, get) => {
         set({
           chats: saved.chats ?? [], folders: saved.folders ?? [],
           customSkills: saved.customSkills ?? [],
-          enabledSkillIds: saved.enabledSkillIds ?? BUILT_IN_SKILLS.map((s) => s.id),
+          enabledSkillIds: saved.enabledSkillIds ?? [],
           activeSkillId: saved.activeSkillId ?? null,
           prompts: saved.prompts ?? [],
           plugins: { ...defaultPlugins, ...(saved.plugins ?? {}) },
@@ -159,11 +160,8 @@ export const useStore = create<State>((set, get) => {
             ...defaultSettings, ...(saved.settings ?? {}),
             // Migration: pre-hub saves had every plugin available; keep the
             // extra three installed if they were switched on.
-            installedPlugins: saved.settings?.installedPlugins ?? [
-              ...PREINSTALLED_PLUGINS,
-              ...(['mermaid', 'chatExport', 'structuredOutput'] as PluginKey[])
-                .filter((k) => saved.plugins?.[k]),
-            ],
+            installedPlugins: saved.settings?.installedPlugins ??
+              (Object.keys(saved.plugins ?? {}) as PluginKey[]).filter((k) => saved.plugins?.[k]),
           },
           encryptedKeys: saved.encryptedKeys ?? null,
           apiKeys: saved.encryptedKeys ? {} : (saved.plainKeys ?? {}),
@@ -211,7 +209,8 @@ export const useStore = create<State>((set, get) => {
         folders: get().folders.filter((f) => f.id !== id),
         chats: get().chats.map((c) => (c.folderId === id ? { ...c, folderId: null } : c)),
       }),
-    addPrompt: (title, body) => mutate({ prompts: [...get().prompts, { id: uid(), title, body }] }),
+    addPrompt: (title, body, extra) => mutate({ prompts: [...get().prompts, { id: uid(), title, body, ...extra }] }),
+    updatePrompt: (id, patch) => mutate({ prompts: get().prompts.map((p) => (p.id === id ? { ...p, ...patch } : p)) }),
     deletePrompt: (id) => mutate({ prompts: get().prompts.filter((p) => p.id !== id) }),
     toggleSkill: (id) => {
       const cur = get().enabledSkillIds;
@@ -333,7 +332,7 @@ export const useStore = create<State>((set, get) => {
       mutate({
         chats: data.chats ?? [], folders: data.folders ?? [],
         customSkills: data.customSkills ?? [], prompts: data.prompts ?? [],
-        enabledSkillIds: data.enabledSkillIds ?? BUILT_IN_SKILLS.map((s) => s.id),
+        enabledSkillIds: data.enabledSkillIds ?? [],
         plugins: { ...defaultPlugins, ...(data.plugins ?? {}) },
         settings: { ...defaultSettings, ...(data.settings ?? {}) },
         encryptedKeys: data.encryptedKeys ?? null,
@@ -372,7 +371,7 @@ export const useStore = create<State>((set, get) => {
         chats: [], folders: [], customSkills: [], prompts: [], apiKeys: {},
         encryptedKeys: null, vaultPassphrase: null, vaultLocked: false, activeChatId: null,
         settings: defaultSettings, plugins: defaultPlugins,
-        enabledSkillIds: BUILT_IN_SKILLS.map((x) => x.id), activeSkillId: null,
+        enabledSkillIds: [], activeSkillId: null,
       });
     },
   };

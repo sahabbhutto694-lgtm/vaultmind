@@ -26,23 +26,23 @@ const MENU: { group: string; items: { id: SectionId; label: string; badge?: stri
       { id: 'app-data', label: 'App Data', icon: Database },
       { id: 'connections', label: 'Connections & API Vault', icon: KeyRound },
       { id: 'share', label: 'Share Workspace', icon: Share2 },
-      { id: 'license', label: 'License & Pro', badge: '€29 Once', icon: Crown },
+      { id: 'mcp', label: 'Model Context Protocol (MCP)', icon: Server },
     ],
   },
   {
     group: 'Preferences',
     items: [
-      { id: 'general', label: 'General', icon: SlidersHorizontal },
-      { id: 'appearance', label: 'Appearance', icon: Palette },
+      { id: 'general', label: 'General & Theme', icon: SlidersHorizontal },
+      { id: 'appearance', label: 'Chat Interface', icon: Palette },
       { id: 'privacy', label: 'Privacy & PII Shield', icon: ShieldCheck },
       { id: 'shortcuts', label: 'Keyboard Shortcuts', icon: Keyboard },
+      { id: 'prompts', label: 'Internal Prompts', icon: ScrollText },
     ],
   },
   {
-    group: 'Advanced',
+    group: 'Licensing',
     items: [
-      { id: 'mcp', label: 'Model Context Protocol (MCP)', icon: Server },
-      { id: 'prompts', label: 'Internal Prompts', icon: ScrollText },
+      { id: 'license', label: 'Pro €29 One-Time License', badge: '€29 Once', icon: Crown },
     ],
   },
 ];

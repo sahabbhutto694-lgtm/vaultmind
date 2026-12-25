@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { HashRouter, Routes, Route, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   MessageSquare, Scale, Blocks, Puzzle, KeyRound, Cpu, Settings as SettingsIcon, Plus, Search, FolderPlus,
-  Trash2, Sun, Moon, ShieldCheck, X, Crown, BookMarked, PanelLeft, Share2, Download, Upload, Users, Lock,
+  Trash2, Sun, Moon, ShieldCheck, X, Crown, BookMarked, PanelLeft, Share2, Download, Upload, Users, Lock, Library,
 } from 'lucide-react';
 import { useStore } from './store/store';
 import { Modal, Toasts, ArtifactFrame, btnPrimary, btnGhost, inputCls, labelCls } from './components/ui';
@@ -12,16 +12,18 @@ import CompareView from './views/CompareView';
 import PluginsView from './views/PluginsView';
 import ModelsView from './views/ModelsView';
 import SettingsView from './views/SettingsView';
+import PromptsView from './views/PromptsView';
 
 const NAV = [
   { to: '/', label: 'Chat', icon: MessageSquare },
   { to: '/compare', label: 'Compare', icon: Scale },
+  { to: '/prompts', label: 'Prompts', icon: Library },
   { to: '/models', label: 'Models', icon: Cpu },
   { to: '/plugins', label: 'Plugins', icon: Puzzle },
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ];
 const TITLES: Record<string, string> = {
-  '/': 'Chat', '/compare': 'Compare', '/models': 'Models', '/plugins': 'Plugins Hub',
+  '/': 'Chat', '/compare': 'Compare', '/prompts': 'Prompt Library', '/models': 'Models', '/plugins': 'Plugins Hub',
   '/skills': 'Plugins Hub', '/settings': 'Settings', '/vault': 'Settings',
 };
 
@@ -141,7 +143,7 @@ function Sidebar() {
         <Modal title="New Project Folder" onClose={() => setFolderOpen(false)}>
           <div className="space-y-3">
             <div><label className={labelCls}>Name</label>
-              <input className={inputCls} value={folderForm.name} onChange={(e) => setFolderForm({ ...folderForm, name: e.target.value })} /></div>
+              <input className={inputCls} value={folderForm.name} placeholder="NAME — e.g. Client Acme" onChange={(e) => setFolderForm({ ...folderForm, name: e.target.value })} /></div>
             <div><label className={labelCls}>Folder system instructions</label>
               <textarea className={inputCls} rows={4} value={folderForm.instructions}
                 onChange={(e) => setFolderForm({ ...folderForm, instructions: e.target.value })}
@@ -157,9 +159,10 @@ function Sidebar() {
         <Modal title="Save Prompt" onClose={() => setPromptOpen(false)}>
           <div className="space-y-3">
             <div><label className={labelCls}>Title</label>
-              <input className={inputCls} value={promptForm.title} onChange={(e) => setPromptForm({ ...promptForm, title: e.target.value })} /></div>
+              <input className={inputCls} value={promptForm.title} placeholder="e.g. Cold Outreach Email" onChange={(e) => setPromptForm({ ...promptForm, title: e.target.value })} /></div>
             <div><label className={labelCls}>Prompt</label>
               <textarea className={inputCls} rows={5} value={promptForm.body}
+                placeholder="Write the prompt… use {{field}} for fill-in variables"
                 onChange={(e) => setPromptForm({ ...promptForm, body: e.target.value })} /></div>
             <button className={btnPrimary} disabled={!promptForm.title.trim() || !promptForm.body.trim()} onClick={() => {
               s.addPrompt(promptForm.title.trim(), promptForm.body);
@@ -393,7 +396,13 @@ function ShareModal() {
 
 function Shell() {
   const s = useStore();
+  const location = useLocation();
+  const mainRef = useRef<HTMLElement>(null);
   useEffect(() => { void s.load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+    if (location.pathname !== '/') useStore.getState().setRightPanel(null);
+  }, [location.pathname]);
   return (
     <div className="flex h-full">
       <Sidebar />
@@ -403,10 +412,11 @@ function Shell() {
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <Header />
-        <main className="min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0">
+        <main ref={mainRef} className="vm-scroll min-h-0 flex-1 overflow-y-auto pb-16 md:pb-0">
           <Routes>
             <Route path="/" element={<ChatView />} />
             <Route path="/compare" element={<CompareView />} />
+            <Route path="/prompts" element={<PromptsView />} />
             <Route path="/models" element={<ModelsView />} />
             <Route path="/skills" element={<PluginsView initialTab="skills" />} />
             <Route path="/plugins" element={<PluginsView />} />

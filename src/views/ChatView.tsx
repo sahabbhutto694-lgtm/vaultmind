@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Send, ShieldCheck, ShieldOff, Paperclip, Sparkles, Square, Play, KeyRound,
@@ -10,6 +10,8 @@ import { PROVIDERS, streamChat, streamDemo, estimateTokens, estimateCostEur } fr
 import { maskPii, restorePii } from '../core/pii/pii';
 import { readDocumentLocally, optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown, downloadText } from '../core/plugins/plugins';
 import ModelPicker from '../components/ModelPicker';
+import { ModelLogo } from '../components/logos';
+import { readModelSystemPrompt } from './ModelsView';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { uid, type ChatMessage } from '../types';
@@ -28,6 +30,13 @@ export default function ChatView() {
   const abortRef = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [modelOpen, setModelOpen] = useState(false);
+  const [slashOpen, setSlashOpen] = useState(false);
+  useEffect(() => {
+    try {
+      const draft = localStorage.getItem('vaultmind-prompt-draft');
+      if (draft) { setInput(draft); localStorage.removeItem('vaultmind-prompt-draft'); }
+    } catch { /* ignore */ }
+  }, []);
 
   const chat = s.chats.find((c) => c.id === s.activeChatId) ?? null;
   const skill = allSkills(s).find((x) => x.id === s.activeSkillId) ?? null;
@@ -36,8 +45,8 @@ export default function ChatView() {
   const showOnboarding = !s.settings.demoMode && !hasKey && (chat?.messages.length ?? 0) === 0;
 
   const systemPrompt = useMemo(
-    () => [s.settings.systemPrompt, skill?.instructions, folder?.instructions].filter(Boolean).join('\n\n'),
-    [skill, folder, s.settings.systemPrompt],
+    () => [readModelSystemPrompt(`${s.settings.provider}:${s.settings.model}`) || s.settings.systemPrompt, skill?.instructions, folder?.instructions].filter(Boolean).join('\n\n'),
+    [skill, folder, s.settings.systemPrompt, s.settings.provider, s.settings.model],
   );
 
   async function onFile(file: File) {
@@ -235,8 +244,8 @@ export default function ChatView() {
                   {m.model && <span className="font-mono">{m.model}</span>}
                   {m.tokens ? (
                     <span className="font-mono tabular-nums">
-                      ~{m.tokens.toLocaleString()} tokens · ~{s.settings.currency === 'EUR' ? '€' : '$'}
-                      {(s.settings.currency === 'EUR' ? (m.costEur ?? 0) : (m.costEur ?? 0) / 0.92).toFixed(4)} est.
+                      ~{m.tokens.toLocaleString()} tokens · ~{s.settings.currency === 'EUR' ? '€' : s.settings.currency === 'GBP' ? '£' : '$'}
+                      {(s.settings.currency === 'EUR' ? (m.costEur ?? 0) : s.settings.currency === 'GBP' ? (m.costEur ?? 0) * 0.85 : (m.costEur ?? 0) / 0.92).toFixed(4)} est.
                     </span>
                   ) : null}
                   {m.role === 'assistant' && s.plugins.structuredOutput && m.content && (() => {
@@ -283,10 +292,23 @@ export default function ChatView() {
             <button aria-label="Remove attachment" className="ml-auto" onClick={() => setAttachment(null)}><X size={14} /></button>
           </div>
         )}
-        <div className="rounded-2xl border border-line bg-white p-2 shadow-soft dark:border-white/10 dark:bg-elevated">
+        <div className="relative rounded-2xl border border-line bg-white p-2 shadow-soft dark:border-white/10 dark:bg-elevated">
+          {slashOpen && (
+            <div className="absolute bottom-full left-0 z-50 mb-2 max-h-64 w-[min(92vw,420px)] overflow-y-auto rounded-2xl border border-line bg-white p-2 shadow-soft dark:border-white/10 dark:bg-elevated">
+              <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-sub">Saved prompts</p>
+              {s.prompts.length === 0 && <p className="px-2 py-2 text-sm text-sub">No saved prompts yet — add some in Prompts.</p>}
+              {s.prompts.map((pr) => (
+                <button key={pr.id} className="block w-full rounded-xl px-2 py-2 text-left hover:bg-canvas dark:hover:bg-surface"
+                  onClick={() => { setInput(pr.body); setSlashOpen(false); }}>
+                  <span className="block truncate text-sm font-medium">{pr.title}</span>
+                  <span className="block truncate text-xs text-sub">{pr.body}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <textarea
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => { setInput(e.target.value); setSlashOpen(e.target.value === '/'); }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); }
             }}
@@ -294,17 +316,17 @@ export default function ChatView() {
             placeholder={s.settings.demoMode ? 'Demo Mode — ask anything, try “build an HTML landing page”…' : 'Message… (Enter to send, Shift+Enter for new line)'}
             className="w-full resize-none bg-transparent px-2 py-1.5 text-[15px] outline-none placeholder:text-sub/70"
           />
-          <div className="flex flex-wrap items-center gap-1.5 px-1 pb-1">
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pb-1">
             <button
               onClick={() => s.setPlugin('piiShield', !s.plugins.piiShield)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium ${s.plugins.piiShield ? 'bg-emerald2/10 text-emerald2' : 'text-sub hover:bg-canvas dark:hover:bg-surface'}`}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium ${s.plugins.piiShield ? 'bg-emerald2/10 text-emerald2' : 'text-sub hover:bg-canvas dark:hover:bg-surface'}`}
               title="Auto PII Shield: mask emails, IBANs, cards and client names locally before sending"
             >
               {s.plugins.piiShield ? <ShieldCheck size={14} strokeWidth={1.75} /> : <ShieldOff size={14} strokeWidth={1.75} />}
               PII Shield {s.plugins.piiShield ? 'on' : 'off'}
             </button>
             {s.plugins.piiShield && s.lastPii.length > 0 && (
-              <button onClick={() => s.setRightPanel({ kind: 'pii' })} className="rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
+              <button onClick={() => s.setRightPanel({ kind: 'pii' })} className="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
                 Inspect masks
               </button>
             )}
@@ -312,7 +334,7 @@ export default function ChatView() {
               <>
                 <input ref={fileRef} type="file" accept=".pdf,.csv,.md,.txt,.json" className="hidden"
                   onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} />
-                <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
+                <button onClick={() => fileRef.current?.click()} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
                   <Paperclip size={14} strokeWidth={1.75} /> Attach
                 </button>
               </>
@@ -320,14 +342,14 @@ export default function ChatView() {
             {s.plugins.promptOptimizer && (
               <button
                 onClick={() => setInput((v) => (s.settings.optimizerPrompt ? s.settings.optimizerPrompt + '\n\n' : '') + optimizePrompt(v))}
-                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface"
               >
                 <Wand2 size={14} strokeWidth={1.75} /> Optimize prompt
               </button>
             )}
             <button
               onClick={() => s.setPlugin('structuredOutput', !s.plugins.structuredOutput)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium ${s.plugins.structuredOutput ? 'bg-cobalt/10 text-cobalt' : 'text-sub hover:bg-canvas dark:hover:bg-surface'}`}
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs font-medium ${s.plugins.structuredOutput ? 'bg-cobalt/10 text-cobalt' : 'text-sub hover:bg-canvas dark:hover:bg-surface'}`}
               title="Structured output: download AI tables/lists as CSV or JSON"
             >
               <Table2 size={14} strokeWidth={1.75} /> CSV/JSON {s.plugins.structuredOutput ? 'on' : 'off'}
@@ -335,10 +357,13 @@ export default function ChatView() {
             <div className="relative ml-auto">
               <button
                 onClick={() => setModelOpen((v) => !v)}
-                className="inline-flex max-w-[200px] items-center gap-1 rounded-full bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-sub hover:bg-line/60 dark:bg-surface dark:text-slate-400 "
+                className="inline-flex max-w-[160px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-sub hover:bg-line/60 dark:bg-surface dark:text-slate-400 "
                 title={`${PROVIDERS[s.settings.provider].label} · ${s.settings.demoMode ? 'demo' : s.settings.model}`}
               >
-                <span className="truncate">{PROVIDERS[s.settings.provider].label} · {s.settings.demoMode ? 'demo' : s.settings.model}</span>
+                <ModelLogo provider={s.settings.provider} modelId={s.settings.model} size={18} />
+                <span className="truncate">{s.settings.demoMode
+                  ? `${(PROVIDERS[s.settings.provider].models.find((m) => m.id === s.settings.model)?.label ?? s.settings.model).replace(/ \(free\)$/, '')} · demo`
+                  : `${PROVIDERS[s.settings.provider].label} · ${s.settings.model}`}</span>
                 <ChevronDown size={13} strokeWidth={1.75} className="shrink-0" />
               </button>
               {modelOpen && (

@@ -113,9 +113,9 @@ check('context formatting', () => {
   assert.strictEqual(m.formatContext(128000), '128K');
   assert.strictEqual(m.formatContext(1000000), '1M');
 });
-check('plugin catalog 8, 5 preinstalled', () => {
+check('plugin catalog 8, 0 preinstalled', () => {
   assert.strictEqual(m.PLUGIN_CATALOG.length, 8);
-  assert.strictEqual(m.PREINSTALLED_PLUGINS.length, 5);
+  assert.strictEqual(m.PREINSTALLED_PLUGINS.length, 0);
 });
 check('MCP url validation https/localhost only', () => {
   assert.ok(m.validateMcpUrl('https://example.com/mcp'));

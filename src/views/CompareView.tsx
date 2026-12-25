@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Scale, Send } from 'lucide-react';
 import { useStore, allSkills } from '../store/store';
 import { SafeMarkdown, btnPrimary, inputCls, labelCls } from '../components/ui';
+import { ModelLogo } from '../components/logos';
 import { PROVIDERS, streamChat, streamDemo, estimateTokens, estimateCostEur } from '../core/providers/providers';
 import { maskPii, restorePii } from '../core/pii/pii';
 import type { ProviderId } from '../types';
@@ -95,7 +96,18 @@ export default function CompareView() {
       <div className={`mt-4 grid gap-4 ${count === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
         {slots.slice(0, count).map((slot, i) => (
           <div key={i} className="flex min-h-[280px] flex-col rounded-2xl border border-line bg-white p-4 shadow-soft dark:border-white/10 dark:bg-elevated">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="flex items-start gap-3">
+              <ModelLogo provider={slot.provider} modelId={slot.model} size={32} />
+              <div className="min-w-0 flex-1">
+                <p className="break-words text-sm font-semibold leading-snug">
+                  {PROVIDERS[slot.provider].models.find((m) => m.id === slot.model)?.label ?? slot.model}
+                </p>
+                <p className="mt-0.5 break-words font-mono text-[11px] text-sub dark:text-slate-500">
+                  {PROVIDERS[slot.provider].label} · {slot.model}
+                </p>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-col gap-2">
               <select aria-label="Provider" className={inputCls} value={slot.provider}
                 onChange={(e) => {
                   const provider = e.target.value as ProviderId;

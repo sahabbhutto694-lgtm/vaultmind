@@ -11,15 +11,15 @@ export interface PluginInfo {
 }
 
 export const PLUGIN_CATALOG: PluginInfo[] = [
-  { key: 'piiShield', name: 'Auto PII Privacy Shield', category: 'Privacy', preinstalled: true,
+  { key: 'piiShield', name: 'Auto PII Privacy Shield', category: 'Privacy', preinstalled: false,
     desc: 'Masks emails, IBANs, cards, phone numbers and your client names locally before sending, restores them in the reply.' },
-  { key: 'docReader', name: 'Local Document Reader (PDF/CSV/MD)', category: 'Documents', preinstalled: true,
+  { key: 'docReader', name: 'Local Document Reader (PDF/CSV/MD)', category: 'Documents', preinstalled: false,
     desc: 'Attach .pdf, .csv, .md, .txt or .json in chat — parsed 100% in your browser, never uploaded.' },
-  { key: 'artifacts', name: 'Live Artifacts Canvas', category: 'Canvas', preinstalled: true,
+  { key: 'artifacts', name: 'Live Artifacts Canvas', category: 'Canvas', preinstalled: false,
     desc: 'HTML/SVG from the model renders in a hardened sandbox that cannot reach your keys or storage.' },
-  { key: 'githubReader', name: 'GitHub Public Repo Reader', category: 'Developer', preinstalled: true,
+  { key: 'githubReader', name: 'GitHub Public Repo Reader', category: 'Developer', preinstalled: false,
     desc: 'Pull a public repo README and file list into context for code questions.' },
-  { key: 'promptOptimizer', name: 'Prompt Optimizer', category: 'Writing', preinstalled: true,
+  { key: 'promptOptimizer', name: 'Prompt Optimizer', category: 'Writing', preinstalled: false,
     desc: 'One click turns a rough prompt into structured instructions, locally.' },
   { key: 'mermaid', name: 'Mermaid Diagram Renderer', category: 'Canvas', preinstalled: false,
     desc: 'Mermaid code blocks in chat render as clean SVG flowcharts with 1-click SVG download, sanitized locally.' },
