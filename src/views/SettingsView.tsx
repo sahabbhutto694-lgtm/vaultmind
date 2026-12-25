@@ -321,9 +321,12 @@ export default function SettingsView({ initialSection }: { initialSection?: stri
     s.toast('MCP server updated.');
   }
 
+  // Raw percentage for the label (so tiny usage reads "< 0.1%", not a
+  // clamped "1.0%"); the bar itself keeps a minimum visible sliver.
   const storagePct = storage?.quota
-    ? Math.min(100, Math.max(storage.usage > 0 ? 1 : 0, (storage.usage / storage.quota) * 100))
+    ? Math.min(100, (storage.usage / storage.quota) * 100)
     : 0;
+  const storageBarPct = storage && storage.usage > 0 ? Math.max(storagePct, 1) : storagePct;
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6">
@@ -427,14 +430,14 @@ export default function SettingsView({ initialSection }: { initialSection?: stri
                   >
                     <div
                       className="h-full rounded-full bg-cobalt transition-all"
-                      style={{ width: storage ? (storage.quota ? `${storagePct}%` : '100%') : '0%' }}
+                      style={{ width: storage ? (storage.quota ? `${storageBarPct}%` : '100%') : '0%' }}
                     />
                   </div>
                   <p className="mt-2 text-sm text-sub dark:text-slate-400">
                     {!storage
                       ? 'Measuring local storage…'
                       : storage.quota
-                        ? `${formatMB(storage.usage)} of ${formatMB(storage.quota)} used (${storagePct < 0.1 && storage.usage > 0 ? '<0.1' : storagePct.toFixed(1)}%)`
+                        ? `${formatMB(storage.usage)} of ${formatMB(storage.quota)} used (${storagePct < 0.1 ? '< 0.1' : storagePct.toFixed(1)}%)`
                         : `About ${formatMB(storage.usage)} used — this browser did not report a storage quota.`}
                     {storage && (
                       <span className="text-xs text-sub dark:text-slate-500">

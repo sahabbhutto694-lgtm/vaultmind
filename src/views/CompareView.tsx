@@ -102,7 +102,8 @@ export default function CompareView() {
                 <p className="line-clamp-2 min-h-[2.5rem] break-words text-sm font-semibold leading-snug">
                   {PROVIDERS[slot.provider].models.find((m) => m.id === slot.model)?.label ?? slot.model}
                 </p>
-                <p className="mt-0.5 line-clamp-2 min-h-[2.5rem] break-words font-mono text-[11px] text-sub dark:text-slate-500">
+                <p title={`${PROVIDERS[slot.provider].label} · ${slot.model}`}
+                  className="mt-0.5 truncate font-mono text-[11px] leading-5 text-sub dark:text-slate-500">
                   {PROVIDERS[slot.provider].label} · {slot.model}
                 </p>
               </div>

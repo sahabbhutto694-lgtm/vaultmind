@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, KeyRound, Loader2, X } from 'lucide-react';
 import { useStore } from '../store/store';
 import { PROVIDERS, PROVIDER_ORDER, geminiKeyWarning, bestLiveModel, verifyApiKey, connectErrorMessage, ProviderHttpError } from '../core/providers/providers';
@@ -34,10 +35,12 @@ interface Pending { provider: ProviderId; model: string; label: string }
  * whose provider has a key selects it at once; otherwise a tiny connect
  * modal asks for the key right here.
  */
-export default function ModelPicker({ onPick, onFocusInput }: {
+export default function ModelPicker({ onPick, onFocusInput, onCloseList }: {
   compact?: boolean;
   onPick?: () => void;
   onFocusInput?: () => void;
+  /** Close the picker dropdown before the connect modal opens. */
+  onCloseList?: () => void;
 }) {
   const s = useStore();
   const [pending, setPending] = useState<Pending | null>(null);
@@ -47,6 +50,15 @@ export default function ModelPicker({ onPick, onFocusInput }: {
   const keyRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (pending) keyRef.current?.focus(); }, [pending]);
+
+  // Escape closes the connect modal (the picker dropdown has its own
+  // Escape handler in ChatView).
+  useEffect(() => {
+    if (!pending) return;
+    const fn = (e: KeyboardEvent) => { if (e.key === 'Escape' && !saving) setPending(null); };
+    window.addEventListener('keydown', fn);
+    return () => window.removeEventListener('keydown', fn);
+  }, [pending, saving]);
 
   const hasKey = (p: ProviderId) => p === 'custom' || Boolean(s.apiKeys[p]?.trim());
 
@@ -58,7 +70,7 @@ export default function ModelPicker({ onPick, onFocusInput }: {
 
   function clickModel(provider: ProviderId, model: string, label: string) {
     if (hasKey(provider)) select(provider, model);
-    else { setKey(''); setError(''); setPending({ provider, model, label }); }
+    else { onCloseList?.(); setKey(''); setError(''); setPending({ provider, model, label }); }
   }
 
   async function connect() {
@@ -148,8 +160,8 @@ export default function ModelPicker({ onPick, onFocusInput }: {
         })}
       </div>
 
-      {pending && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
+      {pending && createPortal(
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           role="dialog" aria-modal="true" aria-label={`Connect ${PROVIDERS[pending.provider].label}`}
           onClick={() => { if (!saving) setPending(null); }}>
           <form
@@ -201,7 +213,8 @@ export default function ModelPicker({ onPick, onFocusInput }: {
               )}
             </div>
           </form>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

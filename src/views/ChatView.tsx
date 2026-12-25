@@ -92,6 +92,16 @@ export default function ChatView() {
 
   useEffect(() => { setInlineKey(''); setInlineKeyError(''); }, [s.settings.provider]);
 
+  // Escape closes the model picker dropdown / slash prompt picker.
+  useEffect(() => {
+    if (!modelOpen && !slashOpen) return;
+    const fn = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setModelOpen(false); setSlashOpen(false); }
+    };
+    window.addEventListener('keydown', fn);
+    return () => window.removeEventListener('keydown', fn);
+  }, [modelOpen, slashOpen]);
+
   async function saveInlineKey() {
     const key = inlineKey.trim();
     if (!key || savingKey) return;
@@ -629,7 +639,7 @@ export default function ChatView() {
             <div className="relative ml-auto">
               <button
                 onClick={() => setModelOpen((v) => !v)}
-                className="inline-flex max-w-[140px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-sub hover:bg-line/60 dark:bg-surface dark:text-slate-400 "
+                className={`inline-flex ${s.rightPanel?.kind === 'artifact' ? 'max-w-[140px]' : 'max-w-[210px]'} shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-sub hover:bg-line/60 dark:bg-surface dark:text-slate-400`}
                 title={`${PROVIDERS[s.settings.provider].label} · ${s.settings.demoMode ? 'demo' : s.settings.model}`}
               >
                 <ModelLogo provider={s.settings.provider} modelId={s.settings.model} size={18} />
@@ -639,13 +649,16 @@ export default function ChatView() {
                 <ChevronDown size={13} strokeWidth={1.75} className="shrink-0" />
               </button>
               {modelOpen && (
-                <>
-                  <button aria-label="Close model picker" className="fixed inset-0 z-40 cursor-default" onClick={() => setModelOpen(false)} />
-                  <div className="absolute bottom-full right-0 z-50 mb-2 w-[min(92vw,420px)] rounded-2xl border border-line bg-white p-4 shadow-soft dark:border-white/10 dark:bg-elevated">
-                    <ModelPicker compact onPick={() => setModelOpen(false)} onFocusInput={() => setTimeout(() => inputRef.current?.focus(), 0)} />
-                  </div>
-                </>
+                <button aria-label="Close model picker" className="fixed inset-0 z-40 cursor-default" onClick={() => setModelOpen(false)} />
               )}
+              {/* Kept mounted (hidden when closed) so clicking an unconnected
+                  model can close this dropdown first, then open the connect
+                  modal from ModelPicker's portal without losing its state. */}
+              <div className={modelOpen
+                ? 'absolute bottom-full right-0 z-50 mb-2 w-[min(92vw,420px)] rounded-2xl border border-line bg-white p-4 shadow-soft dark:border-white/10 dark:bg-elevated'
+                : 'hidden'}>
+                <ModelPicker compact onPick={() => setModelOpen(false)} onCloseList={() => setModelOpen(false)} onFocusInput={() => setTimeout(() => inputRef.current?.focus(), 0)} />
+              </div>
             </div>
             {busy ? (
               <button onClick={() => abortRef.current?.abort()} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-600 text-white" aria-label="Stop">

@@ -148,7 +148,7 @@ function Sidebar() {
         <Modal title="New Project Folder" onClose={() => setFolderOpen(false)}>
           <div className="space-y-3">
             <div><label className={labelCls}>Name</label>
-              <input className={inputCls} value={folderForm.name} placeholder="NAME — e.g. Client Acme" onChange={(e) => setFolderForm({ ...folderForm, name: e.target.value })} /></div>
+              <input className={inputCls} value={folderForm.name} placeholder="e.g. Client Acme" onChange={(e) => setFolderForm({ ...folderForm, name: e.target.value })} /></div>
             <div><label className={labelCls}>Folder system instructions</label>
               <textarea className={inputCls} rows={4} value={folderForm.instructions}
                 onChange={(e) => setFolderForm({ ...folderForm, instructions: e.target.value })}

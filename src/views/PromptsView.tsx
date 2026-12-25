@@ -268,7 +268,7 @@ export default function PromptsView() {
     return (
       <div className="mx-auto w-full max-w-6xl px-4 py-6">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-semibold tracking-tight">My Prompt</h1>
+          <h1 className="min-w-0 truncate text-xl font-semibold tracking-tight">{editor.id ? (form.title.trim() || 'My Prompt') : 'My Prompt'}</h1>
           <button
             type="button"
             aria-label={form.favorite ? 'Remove from favorites' : 'Mark as favorite'}
@@ -280,12 +280,12 @@ export default function PromptsView() {
           >
             <Star size={19} strokeWidth={1.75} fill={form.favorite ? 'currentColor' : 'none'} />
           </button>
-          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
-            Draft
+          <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+            {editor.id ? 'Editing' : 'Draft'}
           </span>
           <div className="ml-auto flex flex-wrap gap-2">
             <button className={btnPrimary} onClick={saveEditor}>
-              <Plus size={15} strokeWidth={1.75} /> Add prompt
+              {editor.id ? 'Save changes' : <><Plus size={15} strokeWidth={1.75} /> Add prompt</>}
             </button>
             <button className={btnGhost} onClick={() => setEditor(null)}>Cancel</button>
           </div>
@@ -620,10 +620,12 @@ export default function PromptsView() {
                   {p.description && (
                     <p className="mt-1 line-clamp-2 text-sm text-sub dark:text-slate-400">{p.description}</p>
                   )}
-                  <HighlightedText
-                    text={p.body}
-                    className="mt-2.5 line-clamp-2 rounded-xl bg-canvas px-3 py-2 text-[13px] leading-relaxed text-sub dark:bg-surface dark:text-slate-400"
-                  />
+                  <div className="mt-2.5 rounded-xl bg-canvas px-3 py-2 dark:bg-surface">
+                    <HighlightedText
+                      text={p.body}
+                      className="line-clamp-2 text-[13px] leading-relaxed text-sub dark:text-slate-400"
+                    />
+                  </div>
                   {(p.tags?.length ?? 0) > 0 && (
                     <div className="mt-3">
                       <TagChips tags={p.tags} />

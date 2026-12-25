@@ -16,8 +16,9 @@ import type { ModelParams, ProviderId, Settings } from '../types';
 
 type Tab = 'models' | 'keys' | 'global';
 
-/** Providers listed in the Models tab left column (the rest live in API Keys). */
-const MODELS_TAB_PROVIDERS: ProviderId[] = ['openrouter', 'openai', 'anthropic', 'gemini', 'custom'];
+/** All 8 providers in the Models tab left column, so the per-provider
+ * counts add up to the "All models" total. */
+const MODELS_TAB_PROVIDERS: ProviderId[] = PROVIDER_ORDER;
 
 const PROVIDER_DISPLAY: Partial<Record<ProviderId, string>> = {
   anthropic: 'Anthropic Claude',
@@ -486,43 +487,35 @@ export default function ModelsView() {
                   tabIndex={0}
                   onClick={() => setProviderFilter(p)}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setProviderFilter(p); } }}
-                  className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm ${
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-sm ${
                     providerFilter === p
                       ? 'bg-canvas font-medium dark:bg-white/5'
                       : 'hover:bg-canvas dark:hover:bg-white/5'
                   }`}
                 >
-                  <ProviderLogo provider={p} size={32} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block whitespace-nowrap">{providerLabel(p)}</span>
-                    <span className="block whitespace-nowrap text-xs tabular-nums text-sub dark:text-slate-500">
-                      {c.enabled}/{c.total} enabled
+                  <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <ProviderLogo provider={p} size={32} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block whitespace-nowrap">{providerLabel(p)}</span>
+                      <span className="block whitespace-nowrap text-xs tabular-nums text-sub dark:text-slate-500">
+                        {c.enabled}/{c.total} enabled
+                      </span>
                     </span>
                   </span>
-                  <StatusDot on={connected} />
-                  {(hasKey || p === 'custom' || p === 'openrouter') && (
-                    <button
-                      aria-label={`Refresh models for ${providerLabel(p)}`}
-                      title="Refresh models"
-                      disabled={refreshing[p]}
-                      className="shrink-0 rounded-lg p-1.5 text-sub hover:bg-white hover:text-ink disabled:opacity-50 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
-                      onClick={(e) => { e.stopPropagation(); void refreshProvider(p); }}
-                    >
-                      <RefreshCw size={15} strokeWidth={1.75} className={refreshing[p] ? 'animate-spin' : ''} />
-                    </button>
-                  )}
-                  <button
-                    aria-label={`API key settings for ${providerLabel(p)}`}
-                    title={`API key settings for ${providerLabel(p)}`}
-                    className="shrink-0 rounded-lg p-1.5 text-sub hover:bg-white hover:text-ink dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setFocusProvider(p);
-                      setTab('keys');
-                    }}
-                  >
-                    <SettingsIcon size={15} strokeWidth={1.75} />
-                  </button>
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <StatusDot on={connected} />
+                    {(hasKey || p === 'custom' || p === 'openrouter') && (
+                      <button
+                        aria-label={`Refresh models for ${providerLabel(p)}`}
+                        title="Refresh models"
+                        disabled={refreshing[p]}
+                        className="shrink-0 rounded-lg p-1.5 text-sub hover:bg-white hover:text-ink disabled:opacity-50 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                        onClick={(e) => { e.stopPropagation(); void refreshProvider(p); }}
+                      >
+                        <RefreshCw size={15} strokeWidth={1.75} className={refreshing[p] ? 'animate-spin' : ''} />
+                      </button>
+                    )}
+                  </span>
                 </div>
               );
             })}
@@ -675,7 +668,7 @@ export default function ModelsView() {
                       <div>
                         <dt className={labelCls}>Model ID</dt>
                         <dd className="flex items-center gap-2">
-                          <code className="min-w-0 flex-1 break-all rounded-lg bg-canvas px-2.5 py-1.5 font-mono text-xs dark:bg-surface">
+                          <code title={selected.id} className="min-w-0 flex-1 truncate rounded-lg bg-canvas px-2.5 py-1.5 font-mono text-xs dark:bg-surface">
                             {selected.id}
                           </code>
                           <button

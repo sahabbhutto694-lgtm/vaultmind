@@ -37,7 +37,7 @@ const checks = {
   'privacy badge': html.includes('100% Local'),
   'pro pill': html.includes('Pro €29'),
   'share button': html.includes('Share'),
-  'model pill truncate': html.includes('max-w-[140px]'),
+  'model pill truncate': html.includes('max-w-[210px]'),
   'attach always-on': html.includes('Attach'),
   'sidebar scroll container': html.includes('vm-scroll min-h-0 flex-1 overflow-y-auto'),
 };
