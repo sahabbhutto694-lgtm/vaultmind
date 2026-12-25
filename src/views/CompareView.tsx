@@ -12,7 +12,7 @@ interface Slot { provider: ProviderId; model: string; output: string; tokens: nu
 const initial: Slot[] = [
   { provider: 'openrouter', model: 'openrouter/free', output: '', tokens: 0, cost: 0, error: '' },
   { provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', output: '', tokens: 0, cost: 0, error: '' },
-  { provider: 'gemini', model: 'gemini-2.5-flash', output: '', tokens: 0, cost: 0, error: '' },
+  { provider: 'gemini', model: 'gemini-3.5-flash-lite', output: '', tokens: 0, cost: 0, error: '' },
 ];
 
 export default function CompareView() {

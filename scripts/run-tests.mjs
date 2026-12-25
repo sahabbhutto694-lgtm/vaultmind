@@ -20,7 +20,7 @@ await build({
       export { PLUGIN_CATALOG, PREINSTALLED_PLUGINS, attachmentKind, formatBytes } from './src/core/plugins/plugins.ts';
       export { toHistory, toOpenAiContent, toAnthropicContent, toGeminiParts, isFreeModel, formatCost, estimateCostEur, isNonChatModel } from './src/core/providers/providers.ts';
       export { autoSwitchPatch, defaultModelFor } from './src/store/store.ts';
-      export { looksLikeApiKey, isValidModelId, sanitizeModelId, geminiGenerateContentUrl, geminiKeyWarning, GEMINI_KEY_WARNING, API_KEY_AS_MODEL_MESSAGE } from './src/core/providers/providers.ts';
+      export { looksLikeApiKey, isValidModelId, sanitizeModelId, geminiGenerateContentUrl, geminiKeyWarning, GEMINI_KEY_WARNING, API_KEY_AS_MODEL_MESSAGE, parseGeminiModels, parseOpenAiCompatibleModels, bestLiveModel, isRetiredModelError, GEMINI_DEFAULT_MODEL } from './src/core/providers/providers.ts';
     `,
     resolveDir: process.cwd(),
     loader: 'ts',
@@ -213,7 +213,7 @@ check('multimodal parts per provider dialect', () => {
 check('auto-switch provider on key connect', () => {
   const base = { provider: 'openrouter', model: 'openrouter/free', demoMode: true };
   const patch = m.autoSwitchPatch(base, {}, 'gemini');
-  assert.deepStrictEqual(patch, { provider: 'gemini', model: 'gemini-2.5-flash', demoMode: false });
+  assert.deepStrictEqual(patch, { provider: 'gemini', model: 'gemini-3.5-flash-lite', demoMode: false });
   assert.strictEqual(m.defaultModelFor('openrouter'), 'openrouter/free');
   // current provider already has a key: no switch
   assert.strictEqual(m.autoSwitchPatch({ ...base, demoMode: false }, { openrouter: 'sk-or-x' }, 'gemini'), null);
@@ -239,31 +239,62 @@ check('api key pasted as model id rejected', () => {
     assert.strictEqual(m.looksLikeApiKey(bad), true, bad.slice(0, 12));
     assert.strictEqual(m.isValidModelId(bad), false);
   }
-  for (const good of ['gemini-2.5-flash', 'openrouter/free', 'meta-llama/llama-3.3-70b-instruct:free', 'gpt-4o-mini', 'claude-sonnet-4-20250514']) {
+  for (const good of ['gemini-3.5-flash-lite', 'openrouter/free', 'meta-llama/llama-3.3-70b-instruct:free', 'gpt-4o-mini', 'claude-sonnet-4-20250514']) {
     assert.strictEqual(m.isValidModelId(good), true, good);
   }
   assert.ok(m.API_KEY_AS_MODEL_MESSAGE.includes('API Key box, not Custom Model ID'));
 });
 check('stored key-like model resets to provider default', () => {
-  assert.strictEqual(m.sanitizeModelId('gemini', 'AQ.Ab8Example'), 'gemini-2.5-flash');
-  assert.strictEqual(m.sanitizeModelId('gemini', 'AIzaSyExample'), 'gemini-2.5-flash');
+  assert.strictEqual(m.sanitizeModelId('gemini', 'AQ.Ab8Example'), 'gemini-3.5-flash-lite');
+  assert.strictEqual(m.sanitizeModelId('gemini', 'AIzaSyExample'), 'gemini-3.5-flash-lite');
   assert.strictEqual(m.sanitizeModelId('openrouter', 'sk-or-v1-abc'), 'openrouter/free');
   assert.strictEqual(m.sanitizeModelId('openai', 'sk-proj-abc'), 'gpt-4o-mini');
   assert.strictEqual(m.sanitizeModelId('anthropic', 'sk-ant-abc'), 'claude-sonnet-4-20250514');
-  assert.strictEqual(m.sanitizeModelId('gemini', 'gemini-2.5-pro'), 'gemini-2.5-pro');
+  assert.strictEqual(m.sanitizeModelId('gemini', 'gemini-3.5-pro'), 'gemini-3.5-pro');
 });
 check('gemini generateContent url strips prefix + encodes key', () => {
   assert.strictEqual(
-    m.geminiGenerateContentUrl('models/gemini-2.5-flash', 'a+b/c='),
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=a%2Bb%2Fc%3D',
+    m.geminiGenerateContentUrl('models/gemini-3.5-flash-lite', 'a+b/c='),
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=a%2Bb%2Fc%3D',
   );
-  assert.ok(m.geminiGenerateContentUrl('gemini-2.5-flash', 'k').includes(':generateContent?key=k'));
+  assert.ok(m.geminiGenerateContentUrl('gemini-3.5-flash-lite', 'k').includes(':generateContent?key=k'));
 });
 check('gemini non-AIza token warning + key trim', () => {
   assert.strictEqual(m.geminiKeyWarning('AQ.Ab8Example'), m.GEMINI_KEY_WARNING);
   assert.ok(m.GEMINI_KEY_WARNING.startsWith('Google Gemini requires a free AI Studio API key starting with AIza'));
   assert.strictEqual(m.geminiKeyWarning('AIzaSyExample'), null);
   assert.strictEqual(m.geminiKeyWarning('  '), null);
-  assert.ok(m.geminiGenerateContentUrl('gemini-2.5-flash', '  AIzaExample  ').endsWith('?key=AIzaExample'));
+  assert.ok(m.geminiGenerateContentUrl('gemini-3.5-flash-lite', '  AIzaExample  ').endsWith('?key=AIzaExample'));
+});
+check('gemini live discovery filter + strip + best flash', () => {
+  const rows = m.parseGeminiModels({ models: [
+    { name: 'models/gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite', inputTokenLimit: 1000000, supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] },
+    { name: 'models/imagen-4', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/veo-3', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-tts', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/aqa', supportedGenerationMethods: ['generateContent'] },
+    { name: 'models/gemini-3.5-pro', displayName: 'Pro', supportedGenerationMethods: ['generateContent', 'countTokens'] },
+  ]});
+  assert.deepStrictEqual(rows.map((x) => x.id), ['gemini-3.5-flash-lite', 'gemini-3.5-pro']);
+  assert.strictEqual(m.GEMINI_DEFAULT_MODEL, 'gemini-3.5-flash-lite');
+  assert.strictEqual(m.bestLiveModel('gemini', rows).id, 'gemini-3.5-flash-lite');
+  assert.strictEqual(m.bestLiveModel('gemini', [{ id: 'gemini-3.5-pro', label: 'P' }, { id: 'gemini-3.5-flash', label: 'F' }]).id, 'gemini-3.5-flash');
+  assert.strictEqual(m.defaultModelFor('gemini'), 'gemini-3.5-flash-lite');
+});
+check('openai live discovery chat filter', () => {
+  const rows = m.parseOpenAiCompatibleModels('openai', { data: [
+    { id: 'gpt-4o-mini' }, { id: 'o3-mini' }, { id: 'whisper-1' },
+    { id: 'gpt-4o-realtime-preview' }, { id: 'text-embedding-3-small' }, { id: 'dall-e-3' },
+  ]});
+  assert.deepStrictEqual(rows.map((x) => x.id), ['gpt-4o-mini', 'o3-mini']);
+  const groq = m.parseOpenAiCompatibleModels('groq', { data: [{ id: 'llama-3.3-70b-versatile' }, { id: 'whisper-large-v3' }] });
+  assert.deepStrictEqual(groq.map((x) => x.id), ['llama-3.3-70b-versatile']);
+});
+check('retired model 404 detection', () => {
+  assert.strictEqual(m.isRetiredModelError(404, 'Model gemini-x is no longer available'), true);
+  assert.strictEqual(m.isRetiredModelError(404, 'models/gemini-x not found'), true);
+  assert.strictEqual(m.isRetiredModelError(429, 'not found'), false);
+  assert.strictEqual(m.isRetiredModelError(404, 'bad request'), false);
 });
 console.log(`\nALL ${passed} TESTS PASS`);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, KeyRound, X } from 'lucide-react';
 import { useStore } from '../store/store';
-import { PROVIDERS, PROVIDER_ORDER, geminiKeyWarning } from '../core/providers/providers';
+import { PROVIDERS, PROVIDER_ORDER, geminiKeyWarning, bestLiveModel } from '../core/providers/providers';
 import { btnPrimary, btnGhost, inputCls } from './ui';
 import { ModelLogo, ProviderLogo } from './logos';
 import type { ProviderId } from '../types';
@@ -64,12 +64,18 @@ export default function ModelPicker({ onPick, onFocusInput }: {
     if (!pending || !key.trim() || saving) return;
     setSaving(true);
     try {
-      await s.setApiKey(pending.provider, key.trim());
       const { provider, model, label } = pending;
+      // Connect & Use: save key, auto-fetch live models, keep the clicked
+      // model if it is still active, otherwise switch to the best live one.
+      await s.setApiKey(provider, key.trim(), { discover: 'now', preferredModel: model });
       setPending(null);
       setKey('');
-      select(provider, model);
-      s.toast(`${PROVIDERS[provider].label} connected — chat live with ${label}.`);
+      const live = useStore.getState().discoveredModels[provider] ?? [];
+      const chosen = !live.length || live.some((m) => m.id === model)
+        ? { id: model, label }
+        : (bestLiveModel(provider, live) ?? { id: model, label });
+      select(provider, chosen.id);
+      s.toast(`${PROVIDERS[provider].label} connected — chat live with ${chosen.label}.`);
     } finally {
       setSaving(false);
     }
@@ -82,8 +88,14 @@ export default function ModelPicker({ onPick, onFocusInput }: {
       <div className="max-h-[min(65vh,520px)] space-y-4 overflow-y-auto pr-1">
         {PROVIDER_ORDER.map((p) => {
           const connected = hasKey(p);
+          const discovered = s.discoveredModels[p] ?? [];
+          const baseModels = discovered.length
+            ? (p === 'openrouter'
+              ? [...discovered.filter((m) => m.free), ...discovered.filter((m) => !m.free)].slice(0, 80)
+              : discovered)
+            : PROVIDERS[p].models;
           const models = [
-            ...PROVIDERS[p].models.filter(
+            ...baseModels.filter(
               (m) => !s.settings.disabledModels.includes(`${p}:${m.id}`)
                 || (s.settings.provider === p && s.settings.model === m.id)),
             ...s.settings.customModelList

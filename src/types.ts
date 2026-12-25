@@ -21,6 +21,8 @@ export interface ChatMessage {
   note?: string;
   /** Error bubbles are shown to the user but never sent back to any LLM. */
   isError?: boolean;
+  /** Set on a retired-model error: one-click switch to the latest live model. */
+  retiredSwitch?: { provider: ProviderId; model: string; label: string };
   /** Attachment metadata only — file bytes are never persisted. */
   attachments?: MessageAttachment[];
 }

@@ -39,7 +39,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
       { id: 'qwen/qwen3-235b-a22b:free', label: 'Qwen3 235B (free)', free: true, pricePer1M: 0, contextLength: 131000, reasoning: true, isNew: true, description: 'Large Qwen3 mixture-of-experts with reasoning.' },
       { id: 'openai/gpt-4o-mini', label: 'GPT-4o mini', pricePer1M: 0.4, contextLength: 128000, vision: true, tools: true, description: 'Small, fast, multimodal OpenAI model via OpenRouter.' },
       { id: 'anthropic/claude-sonnet-4', label: 'Claude Sonnet 4', pricePer1M: 9, contextLength: 200000, vision: true, tools: true, reasoning: true, description: 'Anthropic flagship for coding and long documents.' },
-      { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash', pricePer1M: 0.6, contextLength: 1000000, vision: true, tools: true, reasoning: true, description: 'Fast Gemini with thinking and 1M context.' },
+      { id: 'google/gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', pricePer1M: 0.6, contextLength: 1000000, vision: true, tools: true, reasoning: true, isNew: true, description: 'Latest fast Gemini Flash-Lite with 1M context.' },
     ],
   },
   openai: {
@@ -64,8 +64,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     label: 'Google Gemini',
     keyHint: 'AIza…',
     models: [
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', pricePer1M: 0.6, contextLength: 1000000, vision: true, tools: true, reasoning: true, description: 'Fast thinking model with 1M context.' },
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', pricePer1M: 5, contextLength: 1000000, vision: true, tools: true, reasoning: true, description: 'Deepest Gemini reasoning for hard problems.' },
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', pricePer1M: 0.6, contextLength: 1000000, vision: true, tools: true, reasoning: true, isNew: true, description: 'Latest fast Gemini Flash-Lite with 1M context. Connecting a key auto-loads the live model list.' },
     ],
   },
   deepseek: {
@@ -500,4 +499,133 @@ export async function fetchOpenRouterModels(): Promise<LiveModel[]> {
   const res = await fetch('https://openrouter.ai/api/v1/models');
   if (!res.ok) throw new Error(`OpenRouter models endpoint returned ${res.status}.`);
   return parseOpenRouterModels(await res.json());
+}
+
+
+// ---- Live model discovery (TypingMind-style, on API key connect) ----
+export const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+
+const GEMINI_EXCLUDE_RE = /embedding|aqa|imagen|lyria|veo|tts/i;
+
+/** Parse Google's /v1beta/models list into chat-capable Gemini models. */
+export function parseGeminiModels(json: unknown): ModelInfo[] {
+  const rows = (json as { models?: unknown[] })?.models;
+  if (!Array.isArray(rows)) return [];
+  const out: ModelInfo[] = [];
+  for (const raw of rows) {
+    const m = raw as {
+      name?: string; displayName?: string; description?: string;
+      inputTokenLimit?: number; supportedGenerationMethods?: string[];
+    };
+    const id = (m.name ?? '').replace(/^models\//, '').trim();
+    if (!id || GEMINI_EXCLUDE_RE.test(id)) continue;
+    if (!m.supportedGenerationMethods?.includes('generateContent')) continue;
+    out.push({
+      id,
+      label: m.displayName?.trim() || id,
+      contextLength: m.inputTokenLimit,
+      description: m.description,
+      vision: true,
+      tools: true,
+    });
+  }
+  return out;
+}
+
+const OPENAI_CHAT_RE = /^(gpt-|o1|o3|o4)/i;
+const OPENAI_EXCLUDE_RE = /realtime|audio|tts|whisper|embedding|dall-e/i;
+
+/** Parse an OpenAI-compatible /models list, filtered per provider. */
+export function parseOpenAiCompatibleModels(provider: ProviderId, json: unknown): ModelInfo[] {
+  const rows = (json as { data?: unknown[] })?.data;
+  if (!Array.isArray(rows)) return [];
+  const out: ModelInfo[] = [];
+  for (const raw of rows) {
+    const m = raw as { id?: string; name?: string; display_name?: string; context_length?: number; context_window?: number };
+    const id = (m.id ?? '').trim();
+    if (!id) continue;
+    if (provider === 'openai' && (!OPENAI_CHAT_RE.test(id) || OPENAI_EXCLUDE_RE.test(id))) continue;
+    if (provider !== 'openai' && isNonChatModel({ id, name: m.name })) continue;
+    out.push({
+      id,
+      label: m.display_name?.trim() || m.name?.trim() || id,
+      contextLength: m.context_length ?? m.context_window,
+    });
+  }
+  return out;
+}
+
+/** Best active model to auto-select after discovery. */
+export function bestLiveModel(provider: ProviderId, models: ModelInfo[]): ModelInfo | null {
+  if (!models.length) return null;
+  if (provider === 'gemini') {
+    return models.find((m) => m.id === GEMINI_DEFAULT_MODEL)
+      ?? models.find((m) => /flash/i.test(m.id) && !/preview|exp/i.test(m.id))
+      ?? models.find((m) => /flash/i.test(m.id))
+      ?? models[0];
+  }
+  if (provider === 'openrouter') {
+    return models.find((m) => m.id === FREE_ROUTER_MODEL) ?? models[0];
+  }
+  const fallback = cleanDefaultModel(provider);
+  return models.find((m) => m.id === fallback) ?? models[0];
+}
+
+/** HTTP 404 saying the model is gone — trigger a live refresh + switch. */
+export function isRetiredModelError(status: number, message: string): boolean {
+  return status === 404 && /no longer available|not found/i.test(message);
+}
+
+async function modelsFetch(url: string, headers: Record<string, string>): Promise<unknown> {
+  const res = await fetch(url, { headers });
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    throw new ProviderHttpError(res.status, formatProviderError(res.status, body));
+  }
+  return res.json();
+}
+
+/**
+ * Fetch the real, currently active chat models for a connected key,
+ * straight from the browser to the provider. Throws ProviderHttpError
+ * on a rejected key so callers can warn without blocking chat.
+ */
+export async function fetchLiveModelsForProvider(
+  provider: ProviderId, apiKey: string, customBaseUrl?: string,
+): Promise<ModelInfo[]> {
+  const key = apiKey.trim();
+  if (provider === 'gemini') {
+    const json = await modelsFetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, {});
+    return parseGeminiModels(json);
+  }
+  if (provider === 'openrouter') {
+    const live = parseOpenRouterModels(await modelsFetch(
+      'https://openrouter.ai/api/v1/models', openRouterHeaders(key)));
+    const models: ModelInfo[] = live.map((m) => ({
+      id: m.id, label: m.name, free: m.free,
+      pricePer1M: m.free ? 0 : (m.promptPer1M + m.completionPer1M) / 2,
+      contextLength: m.contextLength, description: m.description,
+      vision: m.vision, tools: m.tools,
+    }));
+    if (!models.some((m) => m.id === FREE_ROUTER_MODEL)) {
+      models.unshift({ ...PROVIDERS.openrouter.models[0] });
+    }
+    return models;
+  }
+  if (provider === 'anthropic') {
+    const json = await modelsFetch('https://api.anthropic.com/v1/models', {
+      'x-api-key': key,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    });
+    return parseOpenAiCompatibleModels(provider, json);
+  }
+  const base = (provider === 'custom'
+    ? (customBaseUrl || 'http://localhost:11434/v1')
+    : (PROVIDERS[provider].baseUrl ?? '')).replace(/\/$/, '');
+  if (!base) return [];
+  const json = await modelsFetch(`${base}/models`,
+    key ? { Authorization: `Bearer ${key}` } : {});
+  return parseOpenAiCompatibleModels(provider, json);
 }

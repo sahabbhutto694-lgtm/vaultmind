@@ -5,7 +5,7 @@ import { BUILT_IN_SKILLS } from '../core/skills/skills';
 import { kvGet, kvSet, kvClear } from '../core/storage/db';
 import { encryptText, decryptText, type EncryptedBlob } from '../core/crypto/vault';
 import { buildSnapshot, parseSnapshot } from '../core/share/snapshot';
-import { PROVIDERS, PROVIDER_ORDER, FREE_ROUTER_MODEL, looksLikeApiKey, isValidModelId, sanitizeModelId, API_KEY_AS_MODEL_MESSAGE } from '../core/providers/providers';
+import { PROVIDERS, PROVIDER_ORDER, FREE_ROUTER_MODEL, looksLikeApiKey, isValidModelId, sanitizeModelId, API_KEY_AS_MODEL_MESSAGE, fetchLiveModelsForProvider, bestLiveModel, type ModelInfo } from '../core/providers/providers';
 
 export interface Toast { id: string; text: string }
 
@@ -38,6 +38,11 @@ interface State extends Persisted {
   lastPii: { token: string; original: string }[];
   liveModels: import('../core/providers/providers').LiveModel[];
   setLiveModels: (m: import('../core/providers/providers').LiveModel[]) => void;
+  /** Live-discovered chat models per provider (cached in localStorage). */
+  discoveredModels: Partial<Record<ProviderId, ModelInfo[]>>;
+  refreshLiveModels: (provider: ProviderId, opts?: {
+    preferredModel?: string; select?: boolean; silent?: boolean;
+  }) => Promise<ModelInfo[]>;
 
   load: () => Promise<void>;
   toast: (text: string) => void;
@@ -71,7 +76,7 @@ interface State extends Persisted {
   updateMcpServer: (id: string, patch: Partial<McpServer>) => void;
   removeMcpServer: (id: string) => void;
   setSettings: (patch: Partial<Settings>) => void;
-  setApiKey: (provider: keyof ApiKeys, key: string) => Promise<void>;
+  setApiKey: (provider: keyof ApiKeys, key: string, opts?: { discover?: 'now' | 'debounced' | 'never'; preferredModel?: string }) => Promise<void>;
   setVaultPassphrase: (pass: string) => Promise<void>;
   unlockVault: (pass: string) => Promise<boolean>;
   lockVault: () => void;
@@ -131,7 +136,7 @@ function scheduleSave(get: () => State) {
   }, 250);
 }
 
-/** Default chat model for a provider (Gemini -> gemini-2.5-flash, OpenRouter -> openrouter/free). */
+/** Default chat model for a provider (Gemini -> gemini-3.5-flash-lite, OpenRouter -> openrouter/free). */
 export function defaultModelFor(provider: ProviderId): string {
   return PROVIDERS[provider].models[0]?.id ?? '';
 }
@@ -152,6 +157,25 @@ export function autoSwitchPatch(
   return { provider: connected, model: defaultModelFor(connected), demoMode: false };
 }
 
+export const LIVE_MODELS_CACHE_KEY = 'vaultmind-live-models-v1';
+
+function loadDiscoveredCache(): Partial<Record<ProviderId, ModelInfo[]>> {
+  try {
+    const raw = localStorage.getItem(LIVE_MODELS_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) as Partial<Record<ProviderId, ModelInfo[]>> : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch { return {}; }
+}
+
+function saveDiscoveredCache(map: Partial<Record<ProviderId, ModelInfo[]>>) {
+  try { localStorage.setItem(LIVE_MODELS_CACHE_KEY, JSON.stringify(map)); } catch { /* storage full/blocked */ }
+}
+
+// Debounced discovery timers (key inputs fire on every keystroke) and
+// in-flight fetches, so one paste = one /models call.
+const discoverTimers = new Map<ProviderId, ReturnType<typeof setTimeout>>();
+const discoverInFlight = new Map<ProviderId, Promise<ModelInfo[]>>();
+
 export const useStore = create<State>((set, get) => {
   const mutate = (patch: Partial<State>) => {
     set(patch);
@@ -164,11 +188,12 @@ export const useStore = create<State>((set, get) => {
     activeSkillId: null, prompts: [], plugins: defaultPlugins, settings: defaultSettings,
     plainKeys: undefined, encryptedKeys: null,
     activeChatId: null, apiKeys: {}, vaultPassphrase: null, vaultLocked: false,
-    liveModels: [], setLiveModels: (m) => set({ liveModels: m }),
+    liveModels: [], setLiveModels: (m) => set({ liveModels: m }), discoveredModels: {},
     theme: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light',
     sidebarOpen: false, rightPanel: null, proOpen: false, shareOpen: false, setShareOpen: (v) => set({ shareOpen: v }), toasts: [], lastPii: [],
 
     load: async () => {
+      set({ discoveredModels: loadDiscoveredCache() });
       const saved = await kvGet<Persisted>('state-v1');
       // Clean defaults v2: zero pre-installed plugins/MCPs/skills.
       // One-time migration for every browser (fresh or existing): clear any
@@ -346,7 +371,51 @@ export const useStore = create<State>((set, get) => {
       mutate({ settings: { ...get().settings, ...clean } });
     },
 
-    setApiKey: async (provider, key) => {
+    refreshLiveModels: async (provider, opts) => {
+      const existing = discoverInFlight.get(provider);
+      if (existing) return existing;
+      const run = (async (): Promise<ModelInfo[]> => {
+        const key = (get().apiKeys[provider] ?? '').trim();
+        if (!key && provider !== 'custom' && provider !== 'openrouter') return [];
+        try {
+          const models = await fetchLiveModelsForProvider(provider, key, get().settings.customBaseUrl);
+          if (!models.length) return get().discoveredModels[provider] ?? [];
+          const discoveredModels = { ...get().discoveredModels, [provider]: models };
+          set({ discoveredModels });
+          saveDiscoveredCache(discoveredModels);
+          const st = get();
+          if (opts?.select && st.settings.provider === provider) {
+            const wanted = opts.preferredModel ?? st.settings.model;
+            const preferred = models.find((m) => m.id === wanted);
+            const chosen = preferred ?? bestLiveModel(provider, models);
+            if (chosen && (chosen.id !== st.settings.model || st.settings.demoMode)) {
+              mutate({ settings: { ...st.settings, model: chosen.id, demoMode: false } });
+              if (!opts.silent) {
+                get().toast(`Loaded ${models.length} live ${PROVIDERS[provider].label} models — using ${chosen.label}.`);
+              }
+            } else if (!opts.silent) {
+              get().toast(`Loaded ${models.length} live ${PROVIDERS[provider].label} models.`);
+            }
+          } else if (!opts?.silent) {
+            get().toast(`Loaded ${models.length} live ${PROVIDERS[provider].label} models.`);
+          }
+          return models;
+        } catch (e) {
+          if (!opts?.silent) {
+            get().toast(e instanceof Error
+              ? `Could not load live ${PROVIDERS[provider].label} models: ${e.message.split('\n')[0]}`
+              : `Could not load live ${PROVIDERS[provider].label} models.`);
+          }
+          return get().discoveredModels[provider] ?? [];
+        } finally {
+          discoverInFlight.delete(provider);
+        }
+      })();
+      discoverInFlight.set(provider, run);
+      return run;
+    },
+
+    setApiKey: async (provider, key, opts) => {
       const before = get();
       const apiKeys = { ...before.apiKeys, [provider]: key };
       set({ apiKeys });
@@ -364,6 +433,26 @@ export const useStore = create<State>((set, get) => {
         mutate({ encryptedKeys });
       } else {
         scheduleSave(get);
+      }
+      // TypingMind workflow: connecting a key auto-loads that provider's
+      // live models. Explicit connects fetch now; typing in Settings/Models
+      // is debounced so a paste triggers one call, not one per keystroke.
+      const discover = opts?.discover ?? 'debounced';
+      const timer = discoverTimers.get(provider);
+      if (timer) clearTimeout(timer);
+      if (key.trim() && discover === 'now') {
+        await get().refreshLiveModels(provider, {
+          preferredModel: opts?.preferredModel,
+          select: get().settings.provider === provider,
+        });
+      } else if (key.trim().length >= 20 && discover === 'debounced') {
+        discoverTimers.set(provider, setTimeout(() => {
+          void get().refreshLiveModels(provider, {
+            preferredModel: opts?.preferredModel,
+            select: get().settings.provider === provider,
+            silent: true,
+          });
+        }, 900));
       }
     },
     setVaultPassphrase: async (pass) => {

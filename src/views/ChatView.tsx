@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { useStore, allSkills } from '../store/store';
 import { SafeMarkdown, btnPrimary, btnGhost } from '../components/ui';
-import { PROVIDERS, geminiKeyWarning, streamChat, streamDemo, estimateTokens, estimateCostEur, toHistory, formatCost, type MessagePart } from '../core/providers/providers';
+import { PROVIDERS, geminiKeyWarning, streamChat, streamDemo, estimateTokens, estimateCostEur, toHistory, formatCost, ProviderHttpError, isRetiredModelError, bestLiveModel, type MessagePart } from '../core/providers/providers';
 import { maskPii, restorePii } from '../core/pii/pii';
 import { readDocumentLocally, optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown, downloadText, attachmentKind, formatBytes, fileToBase64, type AttachmentKind } from '../core/plugins/plugins';
 import ModelPicker from '../components/ModelPicker';
@@ -85,8 +85,10 @@ export default function ChatView() {
   const hasKey = Boolean(s.apiKeys[s.settings.provider]) || s.settings.provider === 'custom';
   const missingKey = !s.settings.demoMode && !hasKey;
   const showOnboarding = missingKey && (chat?.messages.length ?? 0) === 0;
-  const selectedModelLabel = PROVIDERS[s.settings.provider].models
-    .find((m) => m.id === s.settings.model)?.label ?? s.settings.model;
+  const selectedModelLabel = (s.discoveredModels[s.settings.provider] ?? [])
+    .find((m) => m.id === s.settings.model)?.label
+    ?? PROVIDERS[s.settings.provider].models
+      .find((m) => m.id === s.settings.model)?.label ?? s.settings.model;
 
   useEffect(() => { setInlineKey(''); }, [s.settings.provider]);
 
@@ -97,7 +99,7 @@ export default function ChatView() {
     try {
       // Saves straight to the vault for the selected provider; the banner
       // hides immediately and the exact selected model is ready to chat.
-      await s.setApiKey(s.settings.provider, key);
+      await s.setApiKey(s.settings.provider, key, { discover: 'now', preferredModel: s.settings.model });
       setInlineKey('');
       s.toast(`${PROVIDERS[s.settings.provider].label} connected — chat live with ${selectedModelLabel}.`);
     } finally {
@@ -278,13 +280,24 @@ export default function ChatView() {
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Request failed.';
+      // Retired model (404 "no longer available"): refresh the live list
+      // and offer a one-click switch to the latest active model.
+      let retiredSwitch: ChatMessage['retiredSwitch'];
+      if (!s.settings.demoMode && e instanceof ProviderHttpError
+        && isRetiredModelError(e.status, e.message)) {
+        const live = await s.refreshLiveModels(s.settings.provider, { silent: true });
+        const best = bestLiveModel(s.settings.provider, live);
+        if (best && best.id !== s.settings.model) {
+          retiredSwitch = { provider: s.settings.provider, model: best.id, label: best.label };
+        }
+      }
       const state = useStore.getState();
       const c = state.chats.find((x) => x.id === chatId);
       if (c) {
         state.updateChat(chatId!, {
           messages: c.messages.map((m) =>
             m.id === assistantMsg.id
-              ? { ...m, isError: true, content: (m.content ? m.content + '\n\n' : '') + `**Error:** ${msg}` + (msg.includes('Try another') ? '' : '\n\nCheck your API key in Models → API Keys, or switch on Demo Mode.') }
+              ? { ...m, isError: true, retiredSwitch, content: (m.content ? m.content + '\n\n' : '') + `**Error:** ${msg}` + (msg.includes('Try another') ? '' : '\n\nCheck your API key in Models → API Keys, or switch on Demo Mode.') }
               : m),
         });
       }
@@ -381,6 +394,17 @@ export default function ChatView() {
                   : m.content
                     ? <SafeMarkdown text={m.content} />
                     : <p className="animate-pulse text-sm text-sub dark:text-slate-400">Thinking…</p>}
+                {m.retiredSwitch && (
+                  <button
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-cobalt px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                    onClick={() => {
+                      s.setSettings({ provider: m.retiredSwitch!.provider, model: m.retiredSwitch!.model, demoMode: false });
+                      s.toast(`Switched to ${m.retiredSwitch!.label} — send your message again.`);
+                    }}
+                  >
+                    Model retired — switch to {m.retiredSwitch.label}
+                  </button>
+                )}
                 <div className={`mt-2 flex flex-wrap items-center gap-3 text-[11px] ${m.role === 'user' ? 'text-white/80' : 'text-sub dark:text-slate-500'}`}>
                   {m.maskedCount ? (
                     <span className="inline-flex items-center gap-1">

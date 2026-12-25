@@ -157,7 +157,9 @@ export default function ModelsView() {
       out.push(m);
     };
     for (const provider of PROVIDER_ORDER) {
-      for (const m of PROVIDERS[provider].models) {
+      const discovered = s.discoveredModels[provider] ?? [];
+      const sourceModels = discovered.length ? discovered : PROVIDERS[provider].models;
+      for (const m of sourceModels) {
         push({
           key: `${provider}:${m.id}`,
           provider,
@@ -171,7 +173,7 @@ export default function ModelsView() {
           tools: Boolean(m.tools),
           reasoning: Boolean(m.reasoning),
           isNew: Boolean(m.isNew),
-          source: 'built-in',
+          source: discovered.length ? 'live' : 'built-in',
         });
       }
     }
@@ -208,7 +210,7 @@ export default function ModelsView() {
       });
     }
     return out;
-  }, [s.settings.customModelList, s.liveModels]);
+  }, [s.settings.customModelList, s.liveModels, s.discoveredModels]);
 
   const disabled = useMemo(() => new Set(s.settings.disabledModels), [s.settings.disabledModels]);
   const isEnabled = (key: string) => !disabled.has(key);
@@ -280,13 +282,30 @@ export default function ModelsView() {
   async function fetchLive() {
     setFetching(true);
     try {
-      const models = await fetchOpenRouterModels();
-      s.setLiveModels(models);
-      s.toast(`Loaded ${models.length} live OpenRouter models.`);
+      const provider = providerFilter === 'all' ? 'openrouter' : providerFilter;
+      if (provider === 'openrouter' && !s.apiKeys.openrouter?.trim()) {
+        const models = await fetchOpenRouterModels();
+        s.setLiveModels(models);
+        s.toast(`Loaded ${models.length} live OpenRouter models.`);
+      } else {
+        await s.refreshLiveModels(provider, {
+          select: s.settings.provider === provider,
+        });
+      }
     } catch (e) {
-      s.toast(e instanceof Error ? e.message : 'Could not fetch OpenRouter models.');
+      s.toast(e instanceof Error ? e.message : 'Could not fetch live models.');
     } finally {
       setFetching(false);
+    }
+  }
+
+  const [refreshing, setRefreshing] = useState<Partial<Record<ProviderId, boolean>>>({});
+  async function refreshProvider(p: ProviderId) {
+    setRefreshing((r) => ({ ...r, [p]: true }));
+    try {
+      await s.refreshLiveModels(p, { select: s.settings.provider === p });
+    } finally {
+      setRefreshing((r) => ({ ...r, [p]: false }));
     }
   }
 
@@ -481,6 +500,17 @@ export default function ModelsView() {
                     </span>
                   </span>
                   <StatusDot on={connected} />
+                  {(hasKey || p === 'custom' || p === 'openrouter') && (
+                    <button
+                      aria-label={`Refresh models for ${providerLabel(p)}`}
+                      title="Refresh models"
+                      disabled={refreshing[p]}
+                      className="shrink-0 rounded-lg p-1.5 text-sub hover:bg-white hover:text-ink disabled:opacity-50 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                      onClick={(e) => { e.stopPropagation(); void refreshProvider(p); }}
+                    >
+                      <RefreshCw size={15} strokeWidth={1.75} className={refreshing[p] ? 'animate-spin' : ''} />
+                    </button>
+                  )}
                   <button
                     aria-label={`API key settings for ${providerLabel(p)}`}
                     title={`API key settings for ${providerLabel(p)}`}
@@ -528,7 +558,7 @@ export default function ModelsView() {
             </div>
             <p className="mt-2.5 px-1 text-xs tabular-nums text-sub dark:text-slate-500">
               Showing {filtered.length} of {catalogue.length} models
-              {s.liveModels.length > 0 && ` · ${s.liveModels.length} live from OpenRouter`}
+              {Object.values(s.discoveredModels).reduce((n, rows) => n + (rows?.length ?? 0), 0) > 0 && ` · ${Object.values(s.discoveredModels).reduce((n, rows) => n + (rows?.length ?? 0), 0)} live-discovered`}
             </p>
 
             <div className="mt-2 max-h-[68vh] space-y-1 overflow-y-auto pr-0.5">
