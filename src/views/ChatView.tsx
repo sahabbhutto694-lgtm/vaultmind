@@ -289,8 +289,8 @@ export default function ChatView() {
       <div className="pb-4 pt-2">
         {missingKey && (
           <div role="alert" className="mb-3 rounded-2xl border border-amber-300/70 bg-amber-50 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
-            <p className="flex items-start gap-2 text-sm font-medium text-amber-900 dark:text-amber-200">
-              <KeyRound size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />
+            <p className="text-xs leading-relaxed font-medium text-amber-900 dark:text-amber-200">
+              <KeyRound size={14} strokeWidth={1.75} className="mr-1.5 inline-block align-[-2px]" />
               Add a free OpenRouter API key ($0, no credit card) to chat live with <span className="font-mono">:free</span> models
             </p>
             <div className="mt-3 flex flex-wrap items-center gap-2">

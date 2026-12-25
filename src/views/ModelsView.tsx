@@ -433,7 +433,7 @@ export default function ModelsView() {
       </div>
 
       {tab === 'models' && (
-        <div className="mt-4 grid items-start gap-4 overflow-x-hidden lg:grid-cols-[190px_minmax(240px,1fr)_minmax(260px,320px)]">
+        <div className="mt-4 grid items-start gap-4 overflow-x-hidden lg:grid-cols-[minmax(205px,225px)_minmax(240px,1fr)_minmax(260px,320px)]">
           {/* Left: providers */}
           <aside className={`${cardCls} min-w-0 p-2`}>
             <button
@@ -448,8 +448,8 @@ export default function ModelsView() {
                 <LayoutGrid size={15} strokeWidth={1.75} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate">All models</span>
-                <span className="block text-xs tabular-nums text-sub dark:text-slate-500">
+                <span className="block whitespace-nowrap">All models</span>
+                <span className="block whitespace-nowrap text-xs tabular-nums text-sub dark:text-slate-500">
                   {counts.enabled}/{counts.total} enabled
                 </span>
               </span>
@@ -474,8 +474,8 @@ export default function ModelsView() {
                 >
                   <ProviderLogo provider={p} size={32} />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate">{providerLabel(p)}</span>
-                    <span className="block text-xs tabular-nums text-sub dark:text-slate-500">
+                    <span className="block whitespace-nowrap">{providerLabel(p)}</span>
+                    <span className="block whitespace-nowrap text-xs tabular-nums text-sub dark:text-slate-500">
                       {c.enabled}/{c.total} enabled
                     </span>
                   </span>
@@ -550,12 +550,14 @@ export default function ModelsView() {
                   >
                     <ModelLogo provider={m.provider} modelId={m.id} size={32} />
                     <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <span className="truncate text-sm font-medium">{m.label}</span>
-                        {m.free && <Pill tone="free">FREE</Pill>}
-                        {m.isNew && <Pill tone="new">New</Pill>}
-                        {isDefault && <Pill tone="on">Default</Pill>}
-                      </span>
+                      <span className="block truncate text-sm font-medium">{m.label}</span>
+                      {(m.free || m.isNew || isDefault) && (
+                        <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                          {m.free && <Pill tone="free">FREE</Pill>}
+                          {m.isNew && <Pill tone="new">New</Pill>}
+                          {isDefault && <Pill tone="on">DEFAULT</Pill>}
+                        </span>
+                      )}
                       <span className="mt-0.5 block truncate font-mono text-[11px] text-sub dark:text-slate-500">
                         {providerLabel(m.provider)} · {m.id}
                       </span>
@@ -612,7 +614,7 @@ export default function ModelsView() {
                       {selected.source === 'custom' && <Pill>Custom</Pill>}
                       {selected.source === 'live' && <Pill>Live</Pill>}
                       <Pill>{selected.contextLength ? `${formatContext(selected.contextLength)} context` : 'Context —'}</Pill>
-                      <Pill>{selectedPricing}</Pill>
+                      {!selected.free && <Pill>{selectedPricing}</Pill>}
                     </div>
                   </div>
                 </div>
