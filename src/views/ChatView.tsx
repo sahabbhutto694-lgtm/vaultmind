@@ -2,19 +2,44 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Send, ShieldCheck, ShieldOff, Paperclip, Sparkles, Square, Play, KeyRound,
-  Blocks, Eye, FileText, X, Wand2, ChevronDown, FileDown, Table2, Printer,
+  Blocks, Eye, FileText, X, Wand2, ChevronDown, FileDown, Table2, Printer, Music, Film, File,
 } from 'lucide-react';
 import { useStore, allSkills } from '../store/store';
 import { SafeMarkdown, btnPrimary, btnGhost } from '../components/ui';
-import { PROVIDERS, streamChat, streamDemo, estimateTokens, estimateCostEur } from '../core/providers/providers';
+import { PROVIDERS, streamChat, streamDemo, estimateTokens, estimateCostEur, toHistory, formatCost, type MessagePart } from '../core/providers/providers';
 import { maskPii, restorePii } from '../core/pii/pii';
-import { readDocumentLocally, optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown, downloadText } from '../core/plugins/plugins';
+import { readDocumentLocally, optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown, downloadText, attachmentKind, formatBytes, fileToBase64, type AttachmentKind } from '../core/plugins/plugins';
 import ModelPicker from '../components/ModelPicker';
 import { ModelLogo } from '../components/logos';
 import { readModelSystemPrompt } from './ModelsView';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
-import { uid, type ChatMessage } from '../types';
+import { uid, type ChatMessage, type ProviderId } from '../types';
+
+interface PendingAttachment {
+  id: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: AttachmentKind;
+  /** Extracted text for documents (local parse). */
+  text?: string;
+  /** Base64 bytes for image / PDF / audio / video parts. */
+  data?: string;
+  previewUrl?: string;
+}
+
+const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
+
+const KEY_LINKS: Partial<Record<ProviderId, { url: string; label: string }>> = {
+  openrouter: { url: 'https://openrouter.ai/keys', label: 'Get Free Key' },
+  gemini: { url: 'https://aistudio.google.com/apikey', label: 'Get Free Key' },
+  openai: { url: 'https://platform.openai.com/api-keys', label: 'Get API Key' },
+  anthropic: { url: 'https://console.anthropic.com/settings/keys', label: 'Get API Key' },
+  deepseek: { url: 'https://platform.deepseek.com/api_keys', label: 'Get API Key' },
+  mistral: { url: 'https://console.mistral.ai/api-keys', label: 'Get API Key' },
+  groq: { url: 'https://console.groq.com/keys', label: 'Get API Key' },
+};
 
 function extractArtifact(text: string): string | null {
   const m = text.match(/```(?:html|svg)\n([\s\S]*?)```/);
@@ -26,7 +51,8 @@ export default function ChatView() {
   const s = useStore();
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [attachment, setAttachment] = useState<{ name: string; text: string } | null>(null);
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [dragOver, setDragOver] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [modelOpen, setModelOpen] = useState(false);
@@ -52,18 +78,50 @@ export default function ChatView() {
     [skill, folder, s.settings.systemPrompt, s.settings.provider, s.settings.model],
   );
 
-  async function onFile(file: File) {
-    try {
-      const text = await readDocumentLocally(file);
-      setAttachment({ name: file.name, text });
-      s.toast(`Attached ${file.name} — parsed locally, never uploaded.`);
-    } catch (e) {
-      s.toast(e instanceof Error ? e.message : 'Could not read that file.');
+  async function onFiles(files: FileList | File[]) {
+    for (const file of [...files]) {
+      const kind = attachmentKind(file);
+      try {
+        if ((kind === 'audio' || kind === 'video') && file.size > MAX_MEDIA_BYTES) {
+          s.toast(`${file.name} is over 20MB — audio/video limit is 20MB per file.`);
+          continue;
+        }
+        if (kind === 'file') {
+          s.toast(`${file.name}: unsupported file type.`);
+          continue;
+        }
+        const mime = file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+        const pending: PendingAttachment = { id: uid(), name: file.name, mime, size: file.size, kind };
+        if (kind === 'image') {
+          pending.data = await fileToBase64(file);
+          pending.previewUrl = URL.createObjectURL(file);
+        } else if (kind === 'audio' || kind === 'video') {
+          pending.data = await fileToBase64(file);
+        } else if (mime === 'application/pdf') {
+          pending.data = await fileToBase64(file);
+          pending.text = await readDocumentLocally(file).catch(() => '');
+        } else {
+          pending.text = await readDocumentLocally(file);
+        }
+        setAttachments((prev) => [...prev, pending]);
+        s.toast(`Attached ${file.name} — read locally on your device.`);
+      } catch (e) {
+        s.toast(e instanceof Error ? e.message : 'Could not read that file.');
+      }
     }
   }
 
+  function removeAttachment(id: string) {
+    setAttachments((prev) => {
+      const gone = prev.find((a) => a.id === id);
+      if (gone?.previewUrl) URL.revokeObjectURL(gone.previewUrl);
+      return prev.filter((a) => a.id !== id);
+    });
+  }
+
   async function send() {
-    const raw = input.trim();
+    const typed = input.trim();
+    const raw = typed || (attachments.length ? 'Please analyze the attached file(s).' : '');
     if (!raw || busy) return;
     // Demo Mode OFF + no key for the selected provider: never fake a demo
     // reply. Keep the typed message and let the inline banner guide the user.
@@ -79,9 +137,28 @@ export default function ChatView() {
     const current = useStore.getState().chats.find((c) => c.id === chatId);
     if (!current) return;
 
-    const fullPrompt = attachment
-      ? `${raw}\n\n--- Attached document (${attachment.name}), parsed locally ---\n${attachment.text}`
-      : raw;
+    const provider = s.settings.provider;
+    const docTexts = attachments
+      .filter((a) => a.kind === 'document' && a.text && (provider !== 'gemini' || a.mime !== 'application/pdf'))
+      .map((a) => `\n\n--- Attached document (${a.name}), parsed locally ---\n${a.text}`)
+      .join('');
+    const mediaNotes = attachments
+      .filter((a) => (a.kind === 'audio' || a.kind === 'video') && provider !== 'gemini')
+      .map((a) => `\n\n[Attached ${a.kind} file "${a.name}" — the selected ${PROVIDERS[provider].label} model cannot process ${a.kind}; switch to Google Gemini for audio/video.]`)
+      .join('');
+    const pdfNoText = attachments
+      .filter((a) => a.mime === 'application/pdf' && provider !== 'gemini' && !a.text)
+      .map((a) => `\n\n[Attached PDF "${a.name}" — no extractable text found locally; Google Gemini can read the PDF directly.]`)
+      .join('');
+    const fullPrompt = raw + docTexts + mediaNotes + pdfNoText;
+    const parts: MessagePart[] = [{ type: 'text', text: '' }]; // text filled after PII masking
+    for (const a of attachments) {
+      if (!a.data) continue;
+      if (a.kind === 'image') parts.push({ type: 'image', mime: a.mime, data: a.data });
+      else if (provider === 'gemini' && (a.kind === 'audio' || a.kind === 'video' || a.mime === 'application/pdf')) {
+        parts.push({ type: 'file', mime: a.mime, data: a.data, name: a.name });
+      }
+    }
 
     let mapping = new Map<string, string>();
     let maskedCount = 0;
@@ -97,20 +174,21 @@ export default function ChatView() {
 
     const userMsg: ChatMessage = {
       id: uid(), role: 'user', content: raw, createdAt: Date.now(), maskedCount,
+      attachments: attachments.map((a) => ({ name: a.name, mime: a.mime, size: a.size, kind: a.kind })),
     };
     const assistantMsg: ChatMessage = {
       id: uid(), role: 'assistant', content: '', createdAt: Date.now(),
       model: s.settings.demoMode ? 'demo' : s.settings.model,
     };
-    const history = current.messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+    // Error bubbles never go back to the LLM.
+    const history = toHistory(current.messages);
     s.updateChat(chatId, {
       title: current.messages.length === 0 ? raw.slice(0, 48) : current.title,
       messages: [...current.messages, userMsg, assistantMsg],
     });
     setInput('');
-    setAttachment(null);
+    attachments.forEach((a) => { if (a.previewUrl) URL.revokeObjectURL(a.previewUrl); });
+    setAttachments([]);
     setBusy(true);
 
     let acc = '';
@@ -136,7 +214,10 @@ export default function ChatView() {
           apiKey: s.apiKeys[s.settings.provider] ?? '',
           customBaseUrl: s.settings.customBaseUrl,
           system: systemPrompt,
-          messages: [...history, { role: 'user', content: promptForModel }],
+          messages: [...history, {
+            role: 'user' as const, content: promptForModel,
+            parts: parts.map((part) => (part.type === 'text' ? { ...part, text: promptForModel } : part)),
+          }],
           temperature: (s.settings.modelParams[`${s.settings.provider}:${s.settings.model}`]?.temperature ?? s.settings.temperature),
           topP: (s.settings.modelParams[`${s.settings.provider}:${s.settings.model}`]?.topP ?? s.settings.topP),
           maxTokens: (s.settings.modelParams[`${s.settings.provider}:${s.settings.model}`]?.maxTokens ?? s.settings.maxTokens),
@@ -171,7 +252,7 @@ export default function ChatView() {
         state.updateChat(chatId!, {
           messages: c.messages.map((m) =>
             m.id === assistantMsg.id
-              ? { ...m, content: (m.content ? m.content + '\n\n' : '') + `**Error:** ${msg}` + (msg.includes('Try another') ? '' : '\n\nCheck your API key in Models → API Keys, or switch on Demo Mode.') }
+              ? { ...m, isError: true, content: (m.content ? m.content + '\n\n' : '') + `**Error:** ${msg}` + (msg.includes('Try another') ? '' : '\n\nCheck your API key in Models → API Keys, or switch on Demo Mode.') }
               : m),
         });
       }
@@ -253,6 +334,16 @@ export default function ChatView() {
                 {m.note && (
                   <p className="mb-2 text-[11px] italic text-sub dark:text-slate-500">{m.note}</p>
                 )}
+                {m.attachments && m.attachments.length > 0 && (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {m.attachments.map((a, i) => (
+                      <span key={i} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${m.role === 'user' ? 'bg-white/20 text-white' : 'bg-canvas text-sub dark:bg-surface'}`}>
+                        {a.kind === 'audio' ? <Music size={12} /> : a.kind === 'video' ? <Film size={12} /> : a.kind === 'document' ? <FileText size={12} /> : <Paperclip size={12} />}
+                        <span className="max-w-[160px] truncate">{a.name}</span> · {formatBytes(a.size)}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {m.role === 'user'
                   ? <p className="whitespace-pre-wrap text-[15px] leading-relaxed">{m.content}</p>
                   : m.content
@@ -267,8 +358,7 @@ export default function ChatView() {
                   {m.model && <span className="font-mono">{m.model}</span>}
                   {m.tokens ? (
                     <span className="font-mono tabular-nums">
-                      ~{m.tokens.toLocaleString()} tokens · ~{s.settings.currency === 'EUR' ? '€' : s.settings.currency === 'GBP' ? '£' : '$'}
-                      {(s.settings.currency === 'EUR' ? (m.costEur ?? 0) : s.settings.currency === 'GBP' ? (m.costEur ?? 0) * 0.85 : (m.costEur ?? 0) / 0.92).toFixed(4)} est.
+                      ~{m.tokens.toLocaleString()} tokens · {formatCost(m.costEur ?? 0, s.settings.currency)}
                     </span>
                   ) : null}
                   {m.role === 'assistant' && s.plugins.structuredOutput && m.content && (() => {
@@ -307,15 +397,21 @@ export default function ChatView() {
           <div ref={bannerRef} role="alert" className={`mb-3 rounded-2xl border border-amber-300/70 bg-amber-50 p-4 transition-shadow dark:border-amber-500/30 dark:bg-amber-500/10 ${bannerFlash ? 'ring-2 ring-amber-400 ring-offset-2 dark:ring-offset-surface' : ''}`}>
             <p className="text-xs leading-relaxed font-medium text-amber-900 dark:text-amber-200">
               <KeyRound size={14} strokeWidth={1.75} className="mr-1.5 inline-block align-[-2px]" />
-              Add a free OpenRouter API key ($0, no credit card) to chat live with <code className="px-1 py-0.5 rounded bg-white/10 font-mono">:free</code> models
+              {s.settings.provider === 'openrouter' ? (
+                <>Add a free OpenRouter API key ($0, no credit card) to chat live with <code className="px-1 py-0.5 rounded bg-white/10 font-mono">:free</code> models</>
+              ) : (
+                <>Add a {PROVIDERS[s.settings.provider].label} API key to chat live with <code className="px-1 py-0.5 rounded bg-white/10 font-mono">{s.settings.model}</code> — or connect any other provider and VaultMind switches automatically.</>
+              )}
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <button className={btnPrimary} onClick={() => navigate('/models?tab=keys')}>
                 <KeyRound size={15} strokeWidth={1.75} /> Open API Keys
               </button>
-              <a className={btnGhost} href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">
-                Get Free Key
-              </a>
+              {KEY_LINKS[s.settings.provider] && (
+                <a className={btnGhost} href={KEY_LINKS[s.settings.provider]!.url} target="_blank" rel="noopener noreferrer">
+                  {KEY_LINKS[s.settings.provider]!.label}
+                </a>
+              )}
               <button
                 className="shrink-0 whitespace-nowrap px-1 py-1.5 text-sm font-medium text-cobalt hover:underline"
                 onClick={() => { s.setSettings({ demoMode: true }); s.toast('Demo Mode on — send any message.'); }}
@@ -331,13 +427,40 @@ export default function ChatView() {
             <button aria-label="Clear skill" onClick={() => s.setActiveSkill(null)}><X size={13} /></button>
           </div>
         )}
-        {attachment && (
-          <div className="mb-2 flex items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-xs dark:border-white/10 dark:bg-elevated">
-            <FileText size={14} strokeWidth={1.75} /> {attachment.name} — parsed locally
-            <button aria-label="Remove attachment" className="ml-auto" onClick={() => setAttachment(null)}><X size={14} /></button>
+        {attachments.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {attachments.map((a) => (
+              <span key={a.id} className="inline-flex max-w-full items-center gap-2 rounded-xl border border-line bg-white py-1.5 pl-1.5 pr-2 text-xs dark:border-white/10 dark:bg-elevated">
+                {a.kind === 'image' && a.previewUrl
+                  ? <img src={a.previewUrl} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
+                  : a.kind === 'audio'
+                    ? <Music size={16} strokeWidth={1.75} className="ml-1 shrink-0 text-cobalt" />
+                    : a.kind === 'video'
+                      ? <Film size={16} strokeWidth={1.75} className="ml-1 shrink-0 text-cobalt" />
+                      : a.kind === 'document'
+                        ? <FileText size={16} strokeWidth={1.75} className="ml-1 shrink-0 text-cobalt" />
+                        : <File size={16} strokeWidth={1.75} className="ml-1 shrink-0 text-cobalt" />}
+                <span className="min-w-0">
+                  <span className="block max-w-[180px] truncate font-medium">{a.name}</span>
+                  <span className="block text-[11px] text-sub dark:text-slate-500">{formatBytes(a.size)} · {a.kind}</span>
+                </span>
+                <button aria-label={`Remove ${a.name}`} className="shrink-0 rounded-full p-1 text-sub hover:bg-canvas hover:text-red-600 dark:hover:bg-surface"
+                  onClick={() => removeAttachment(a.id)}><X size={14} /></button>
+              </span>
+            ))}
           </div>
         )}
-        <div className="relative rounded-2xl border border-line bg-white p-2 shadow-soft dark:border-white/10 dark:bg-elevated">
+        {attachments.some((a) => (a.kind === 'audio' || a.kind === 'video')) && s.settings.provider !== 'gemini' && !s.settings.demoMode && (
+          <p className="mb-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+            Audio/video needs a Google Gemini model — the selected {PROVIDERS[s.settings.provider].label} model cannot process it, so only a note about the file will be sent.
+          </p>
+        )}
+        <div
+          className={`relative rounded-2xl border bg-white p-2 shadow-soft dark:bg-elevated ${dragOver ? 'border-cobalt ring-2 ring-cobalt/40' : 'border-line dark:border-white/10'}`}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files.length) void onFiles(e.dataTransfer.files); }}
+        >
           {slashOpen && (
             <div className="absolute bottom-full left-0 z-50 mb-2 max-h-64 w-[min(92vw,420px)] overflow-y-auto rounded-2xl border border-line bg-white p-2 shadow-soft dark:border-white/10 dark:bg-elevated">
               <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-sub">Saved prompts</p>
@@ -356,6 +479,10 @@ export default function ChatView() {
             onChange={(e) => { setInput(e.target.value); setSlashOpen(e.target.value === '/'); }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); }
+            }}
+            onPaste={(e) => {
+              const files = [...e.clipboardData.files];
+              if (files.length) { e.preventDefault(); void onFiles(files); }
             }}
             rows={3}
             placeholder={s.settings.demoMode ? 'Demo Mode — ask anything, try “build an HTML landing page”…' : 'Message… (Enter to send, Shift+Enter for new line)'}
@@ -382,15 +509,15 @@ export default function ChatView() {
                 Inspect masks
               </button>
             )}
-            {s.plugins.docReader && (
-              <>
-                <input ref={fileRef} type="file" accept=".pdf,.csv,.md,.txt,.json" className="hidden"
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} />
-                <button onClick={() => fileRef.current?.click()} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
-                  <Paperclip size={14} strokeWidth={1.75} /> <span className="hidden min-[900px]:inline">Attach</span>
-                </button>
-              </>
-            )}
+            <input ref={fileRef} type="file" multiple
+              accept="image/*,audio/*,video/*,.pdf,.txt,.md,.csv,.json,.js,.ts,.py,.html,.css,.docx"
+              className="hidden"
+              onChange={(e) => { if (e.target.files?.length) void onFiles(e.target.files); e.target.value = ''; }} />
+            <button onClick={() => fileRef.current?.click()} title="Attach images, documents, audio or video (or drag & drop / paste)"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-canvas dark:hover:bg-surface">
+              <Paperclip size={14} strokeWidth={1.75} /> <span className="hidden min-[900px]:inline">Attach</span>
+              {attachments.length > 0 && <span className="rounded-full bg-cobalt px-1.5 text-[10px] font-semibold text-white">{attachments.length}</span>}
+            </button>
             {s.plugins.promptOptimizer && (
               <button
                 onClick={() => setInput((v) => (s.settings.optimizerPrompt ? s.settings.optimizerPrompt + '\n\n' : '') + optimizePrompt(v))}
@@ -432,7 +559,7 @@ export default function ChatView() {
                 <Square size={16} strokeWidth={1.75} />
               </button>
             ) : (
-              <button onClick={() => void send()} disabled={!input.trim()} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cobalt text-white disabled:opacity-40" aria-label="Send">
+              <button onClick={() => void send()} disabled={!input.trim() && attachments.length === 0} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cobalt text-white disabled:opacity-40" aria-label="Send">
                 <Send size={16} strokeWidth={1.75} />
               </button>
             )}

@@ -3,14 +3,14 @@ import { Scale, Send } from 'lucide-react';
 import { useStore, allSkills } from '../store/store';
 import { SafeMarkdown, btnPrimary, inputCls, labelCls } from '../components/ui';
 import { ModelLogo } from '../components/logos';
-import { PROVIDERS, streamChat, streamDemo, estimateTokens, estimateCostEur } from '../core/providers/providers';
+import { PROVIDERS, streamChat, streamDemo, estimateTokens, estimateCostEur, formatCost } from '../core/providers/providers';
 import { maskPii, restorePii } from '../core/pii/pii';
 import type { ProviderId } from '../types';
 
 interface Slot { provider: ProviderId; model: string; output: string; tokens: number; cost: number; error: string }
 
 const initial: Slot[] = [
-  { provider: 'openrouter', model: 'deepseek/deepseek-chat-v3-0324:free', output: '', tokens: 0, cost: 0, error: '' },
+  { provider: 'openrouter', model: 'openrouter/free', output: '', tokens: 0, cost: 0, error: '' },
   { provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free', output: '', tokens: 0, cost: 0, error: '' },
   { provider: 'gemini', model: 'gemini-2.5-flash', output: '', tokens: 0, cost: 0, error: '' },
 ];
@@ -134,7 +134,7 @@ export default function CompareView() {
             </div>
             {slot.tokens > 0 && (
               <p className="mt-2 font-mono text-[11px] tabular-nums text-sub dark:text-slate-500">
-                ~{slot.tokens.toLocaleString()} tokens · ~€{slot.cost.toFixed(4)} est.
+                ~{slot.tokens.toLocaleString()} tokens · {formatCost(slot.cost, s.settings.currency)}
               </p>
             )}
           </div>

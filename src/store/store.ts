@@ -5,6 +5,7 @@ import { BUILT_IN_SKILLS } from '../core/skills/skills';
 import { kvGet, kvSet, kvClear } from '../core/storage/db';
 import { encryptText, decryptText, type EncryptedBlob } from '../core/crypto/vault';
 import { buildSnapshot, parseSnapshot } from '../core/share/snapshot';
+import { PROVIDERS, PROVIDER_ORDER, FREE_ROUTER_MODEL } from '../core/providers/providers';
 
 export interface Toast { id: string; text: string }
 
@@ -83,7 +84,7 @@ interface State extends Persisted {
 
 const defaultSettings: Settings = {
   provider: 'openrouter',
-  model: 'deepseek/deepseek-chat-v3-0324:free',
+  model: FREE_ROUTER_MODEL,
   customBaseUrl: 'http://localhost:11434/v1',
   demoMode: false,
   currency: 'EUR',
@@ -128,6 +129,27 @@ function scheduleSave(get: () => State) {
     };
     void kvSet('state-v1', data);
   }, 250);
+}
+
+/** Default chat model for a provider (Gemini -> gemini-2.5-flash, OpenRouter -> openrouter/free). */
+export function defaultModelFor(provider: ProviderId): string {
+  return PROVIDERS[provider].models[0]?.id ?? '';
+}
+
+/**
+ * When a key is connected while the selected provider has none, switch the
+ * active chat provider/model to the newly connected one and leave Demo Mode.
+ * Returns the settings patch, or null when no switch is needed.
+ */
+export function autoSwitchPatch(
+  settings: Settings, apiKeys: ApiKeys, connected: ProviderId,
+): Partial<Settings> | null {
+  if (settings.provider === connected) {
+    return settings.demoMode ? { demoMode: false } : null;
+  }
+  const currentHasKey = settings.provider === 'custom' || Boolean(apiKeys[settings.provider]?.trim());
+  if (currentHasKey) return null;
+  return { provider: connected, model: defaultModelFor(connected), demoMode: false };
 }
 
 export const useStore = create<State>((set, get) => {
@@ -181,6 +203,17 @@ export const useStore = create<State>((set, get) => {
           vaultLocked: Boolean(saved.encryptedKeys),
           activeChatId: saved.chats?.[0]?.id ?? null,
         });
+        // Existing session: selected provider has no key but another does —
+        // switch to the connected provider so Chat is live immediately.
+        const st = get();
+        if (!st.settings.demoMode && st.settings.provider !== 'custom'
+          && !st.apiKeys[st.settings.provider]?.trim()) {
+          const connected = PROVIDER_ORDER.find((x) => st.apiKeys[x]?.trim());
+          if (connected) {
+            const patch = autoSwitchPatch(st.settings, st.apiKeys, connected);
+            if (patch) mutate({ settings: { ...st.settings, ...patch } });
+          }
+        }
       }
       set({ loaded: true });
       if (cleanReset) scheduleSave(get);
@@ -291,8 +324,17 @@ export const useStore = create<State>((set, get) => {
     setSettings: (patch) => mutate({ settings: { ...get().settings, ...patch } }),
 
     setApiKey: async (provider, key) => {
-      const apiKeys = { ...get().apiKeys, [provider]: key };
+      const before = get();
+      const apiKeys = { ...before.apiKeys, [provider]: key };
       set({ apiKeys });
+      // Newly connected key + current provider keyless -> switch chat to it.
+      if (key.trim() && !before.apiKeys[provider]?.trim()) {
+        const patch = autoSwitchPatch(before.settings, before.apiKeys, provider);
+        if (patch) {
+          mutate({ settings: { ...before.settings, ...patch } });
+          get().toast(`Switched to ${PROVIDERS[provider].label} · ${patch.model}`);
+        }
+      }
       const pass = get().vaultPassphrase;
       if (pass) {
         const encryptedKeys = await encryptText(JSON.stringify(apiKeys), pass);
@@ -312,6 +354,15 @@ export const useStore = create<State>((set, get) => {
       try {
         const apiKeys = JSON.parse(await decryptText(blob, pass)) as ApiKeys;
         set({ apiKeys, vaultPassphrase: pass, vaultLocked: false });
+        const st = get();
+        if (!st.settings.demoMode && st.settings.provider !== 'custom'
+          && !apiKeys[st.settings.provider]?.trim()) {
+          const connected = PROVIDER_ORDER.find((x) => apiKeys[x]?.trim());
+          if (connected) {
+            const patch = autoSwitchPatch(st.settings, apiKeys, connected);
+            if (patch) mutate({ settings: { ...st.settings, ...patch } });
+          }
+        }
         return true;
       } catch {
         return false;

@@ -2,6 +2,13 @@ export type ProviderId =
   | 'openrouter' | 'openai' | 'anthropic' | 'gemini'
   | 'deepseek' | 'mistral' | 'groq' | 'custom';
 
+export interface MessageAttachment {
+  name: string;
+  mime: string;
+  size: number;
+  kind: 'image' | 'document' | 'audio' | 'video' | 'file';
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -12,6 +19,10 @@ export interface ChatMessage {
   costEur?: number;
   maskedCount?: number;
   note?: string;
+  /** Error bubbles are shown to the user but never sent back to any LLM. */
+  isError?: boolean;
+  /** Attachment metadata only — file bytes are never persisted. */
+  attachments?: MessageAttachment[];
 }
 
 export interface Chat {

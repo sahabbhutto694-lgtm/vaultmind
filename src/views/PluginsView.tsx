@@ -20,7 +20,7 @@ type Selection =
   | null;
 
 const PLUGIN_NOTES: Partial<Record<PluginKey, string>> = {
-  docReader: 'Attach .pdf, .csv, .md, .txt or .json files in chat. They are parsed 100% in your browser and never uploaded anywhere.',
+  docReader: 'Attach is always available in chat (images, documents, audio, video). This plugin adds deeper local parsing for .pdf, .csv, .md, .txt and .json — 100% in your browser, never uploaded.',
   artifacts: 'HTML/SVG from the model renders in a hardened sandbox (allow-scripts only, never allow-same-origin), so it cannot reach your keys or storage.',
   mermaid: 'Mermaid code blocks in chat render as clean SVG flowcharts with 1-click SVG download. Rendering and sanitizing happen locally.',
   chatExport: 'Use the export button in the chat header to download the current conversation as clean Markdown or print-ready PDF.',

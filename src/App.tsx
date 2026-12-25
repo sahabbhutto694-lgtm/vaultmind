@@ -41,7 +41,8 @@ function Sidebar() {
     c.messages.some((m) => m.content.toLowerCase().includes(query.toLowerCase())));
 
   return (
-    <aside className={`fixed inset-y-0 left-0 z-40 flex w-[250px] flex-col border-r border-line bg-white transition-transform dark:border-white/10 dark:bg-surface md:static md:translate-x-0 ${s.sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+    <aside className={`fixed inset-y-0 left-0 z-40 flex h-screen w-[250px] flex-col overflow-hidden border-r border-line bg-white transition-transform dark:border-white/10 dark:bg-surface md:static md:translate-x-0 ${s.sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <div className="shrink-0">
       <div className="flex h-14 items-center gap-2 px-4">
         <img src="./icon.svg" alt="" className="h-7 w-7 rounded-lg" />
         <span className="font-semibold tracking-tight">VaultMind</span>
@@ -71,7 +72,9 @@ function Sidebar() {
           </NavLink>
         ))}
       </nav>
+      </div>
 
+      <div className="vm-scroll min-h-0 flex-1 overflow-y-auto pb-2">
       <div className="mt-4 flex items-center justify-between px-4">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-sub dark:text-slate-500">Project Folders</span>
         <button aria-label="New folder" className="text-sub hover:text-cobalt" onClick={() => setFolderOpen(true)}>
@@ -117,7 +120,7 @@ function Sidebar() {
       <div className="mt-3 px-4">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-sub dark:text-slate-500">Chats</span>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2">
+      <div className="px-3 pb-2">
         {chats.map((c) => (
           <div key={c.id} className={`group flex items-center gap-2 rounded-xl px-3 py-2 text-sm ${c.id === s.activeChatId ? 'bg-canvas font-medium dark:bg-elevated' : 'hover:bg-canvas dark:hover:bg-elevated'}`}>
             <button className="flex-1 truncate text-left"
@@ -133,7 +136,9 @@ function Sidebar() {
         {chats.length === 0 && <p className="px-3 py-2 text-xs text-sub dark:text-slate-500">No chats yet.</p>}
       </div>
 
-      <div className="border-t border-line p-3 dark:border-white/10">
+      </div>
+
+      <div className="shrink-0 border-t border-line p-3 dark:border-white/10">
         <div className="flex items-center gap-2 rounded-xl bg-emerald2/10 px-3 py-2 text-xs font-medium text-emerald2">
           <ShieldCheck size={14} strokeWidth={1.75} /> 100% Local · GDPR-Safe
         </div>

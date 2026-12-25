@@ -14,7 +14,7 @@ export const PLUGIN_CATALOG: PluginInfo[] = [
   { key: 'piiShield', name: 'Auto PII Privacy Shield', category: 'Privacy', preinstalled: false,
     desc: 'Masks emails, IBANs, cards, phone numbers and your client names locally before sending, restores them in the reply.' },
   { key: 'docReader', name: 'Local Document Reader (PDF/CSV/MD)', category: 'Documents', preinstalled: false,
-    desc: 'Attach .pdf, .csv, .md, .txt or .json in chat — parsed 100% in your browser, never uploaded.' },
+    desc: 'Attach is always available in chat. This plugin adds deeper local parsing for PDF/CSV/MD/TXT/JSON — 100% in your browser, never uploaded.' },
   { key: 'artifacts', name: 'Live Artifacts Canvas', category: 'Canvas', preinstalled: false,
     desc: 'HTML/SVG from the model renders in a hardened sandbox that cannot reach your keys or storage.' },
   { key: 'githubReader', name: 'GitHub Public Repo Reader', category: 'Developer', preinstalled: false,
@@ -31,6 +31,74 @@ export const PLUGIN_CATALOG: PluginInfo[] = [
 
 export const PREINSTALLED_PLUGINS: PluginKey[] =
   PLUGIN_CATALOG.filter((p) => p.preinstalled).map((p) => p.key);
+
+export type AttachmentKind = 'image' | 'document' | 'audio' | 'video' | 'file';
+
+const TEXT_EXT = /\.(txt|md|csv|json|js|ts|tsx|jsx|py|html|css|xml|yml|yaml|log)$/i;
+
+export function attachmentKind(file: { name: string; type: string }): AttachmentKind {
+  if (file.type.startsWith('image/')) return 'image';
+  if (file.type.startsWith('audio/')) return 'audio';
+  if (file.type.startsWith('video/')) return 'video';
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name) || TEXT_EXT.test(file.name)
+    || /\.docx$/i.test(file.name)) return 'document';
+  return 'file';
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** Base64 without the data: prefix, chunked so big files do not blow the stack. */
+export async function fileToBase64(file: Blob): Promise<string> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < buf.length; i += chunk) {
+    binary += String.fromCharCode(...buf.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/** Extract word/document.xml text from a .docx (zip) entirely locally. */
+export async function extractDocxText(file: Blob): Promise<string> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const decoder = new TextDecoder();
+  let offset = 0;
+  while (offset + 30 <= buf.length && view.getUint32(offset, true) === 0x04034b50) {
+    const method = view.getUint16(offset + 8, true);
+    const compressedSize = view.getUint32(offset + 18, true);
+    const nameLen = view.getUint16(offset + 26, true);
+    const extraLen = view.getUint16(offset + 28, true);
+    const name = decoder.decode(buf.subarray(offset + 30, offset + 30 + nameLen));
+    const dataStart = offset + 30 + nameLen + extraLen;
+    const data = buf.subarray(dataStart, dataStart + compressedSize);
+    if (name === 'word/document.xml') {
+      let xml: string;
+      if (method === 0) {
+        xml = decoder.decode(data);
+      } else if (method === 8 && typeof DecompressionStream !== 'undefined') {
+        const stream = new Blob([data as BlobPart]).stream()
+          .pipeThrough(new DecompressionStream('deflate-raw'));
+        xml = await new Response(stream).text();
+      } else {
+        throw new Error('This .docx uses an unsupported compression method.');
+      }
+      return xml
+        .replace(/<w:p[ >]/g, '\n<w:p ')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+        .replace(/\n{3,}/g, '\n\n').trim().slice(0, 60_000);
+    }
+    if (compressedSize === 0 && nameLen === 0) break;
+    offset = dataStart + compressedSize;
+  }
+  throw new Error('Could not read that .docx file.');
+}
 
 export async function readDocumentLocally(file: File): Promise<string> {
   const name = file.name.toLowerCase();
@@ -49,10 +117,11 @@ export async function readDocumentLocally(file: File): Promise<string> {
     }
     return pages.join('\n\n').slice(0, 60_000);
   }
-  if (/\.(csv|md|txt|json)$/.test(name)) {
+  if (/\.docx$/.test(name)) return extractDocxText(file);
+  if (/\.(txt|md|csv|json|js|ts|tsx|jsx|py|html|css|xml|yml|yaml|log)$/.test(name)) {
     return (await file.text()).slice(0, 60_000);
   }
-  throw new Error('Supported files: .pdf, .csv, .md, .txt, .json');
+  throw new Error('Supported documents: .pdf, .docx, .txt, .md, .csv, .json and code files.');
 }
 
 export interface RepoContext {

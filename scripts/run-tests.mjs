@@ -17,7 +17,9 @@ await build({
       export { buildSnapshot, parseSnapshot } from './src/core/share/snapshot.ts';
       export { estimateTokens, PROVIDERS, PROVIDER_ORDER, formatContext } from './src/core/providers/providers.ts';
       export { validateMcpUrl, CURATED_MCPS } from './src/core/plugins/mcp.ts';
-      export { PLUGIN_CATALOG, PREINSTALLED_PLUGINS } from './src/core/plugins/plugins.ts';
+      export { PLUGIN_CATALOG, PREINSTALLED_PLUGINS, attachmentKind, formatBytes } from './src/core/plugins/plugins.ts';
+      export { toHistory, toOpenAiContent, toAnthropicContent, toGeminiParts, isFreeModel, formatCost, estimateCostEur, isNonChatModel } from './src/core/providers/providers.ts';
+      export { autoSwitchPatch, defaultModelFor } from './src/store/store.ts';
     `,
     resolveDir: process.cwd(),
     loader: 'ts',
@@ -154,5 +156,81 @@ check('auto-fallback only OpenRouter :free on 429', () => {
   assert.strictEqual(m.shouldAutoFallback('openrouter', 'x/y:free', 401), false);
   assert.strictEqual(m.shouldAutoFallback('openai', 'x/y:free', 429), false);
   assert.strictEqual(m.shouldAutoFallback('openrouter', 'openrouter/free', 429), false);
+});
+check('live catalogue excludes non-chat models', () => {
+  const rows = m.parseOpenRouterModels({ data: [
+    { id: 'google/lyria-3', name: 'Lyria', pricing: { prompt: '0', completion: '0' } },
+    { id: 'openai/whisper-1', name: 'Whisper', pricing: { prompt: '0', completion: '0' } },
+    { id: 'vendor/tts-1', name: 'TTS', pricing: { prompt: '0', completion: '0' } },
+    { id: 'vendor/flux-pro', name: 'Flux', pricing: { prompt: '0', completion: '0' } },
+    { id: 'vendor/music', name: 'Music', architecture: { output_modalities: ['audio'] }, pricing: { prompt: '0', completion: '0' } },
+    { id: 'vendor/img', name: 'Img', architecture: { modality: 'text->image' }, pricing: { prompt: '0', completion: '0' } },
+    { id: 'vendor/chat', name: 'Chat', architecture: { modality: 'text+image->text', output_modalities: ['text'] }, pricing: { prompt: '0.000001', completion: '0.000002' } },
+  ]});
+  assert.deepStrictEqual(rows.map((x) => x.id), ['vendor/chat']);
+});
+check('FREE badge only zero/zero or free route', () => {
+  const rows = m.parseOpenRouterModels({ data: [
+    { id: 'a/half', name: 'Half', pricing: { prompt: '0', completion: '0.000002' } },
+    { id: 'a/zero', name: 'Zero', pricing: { prompt: '0', completion: '0' } },
+    { id: 'a/none', name: 'None' },
+    { id: 'openrouter/free', name: 'Router', pricing: { prompt: '0.000001', completion: '0.000001' } },
+  ]});
+  const byId = Object.fromEntries(rows.map((x) => [x.id, x.free]));
+  assert.strictEqual(byId['a/half'], false);
+  assert.strictEqual(byId['a/zero'], true);
+  assert.strictEqual(byId['a/none'], false);
+  assert.strictEqual(byId['openrouter/free'], true);
+});
+check('error bubbles excluded from history', () => {
+  const h = m.toHistory([
+    { role: 'user', content: 'hi' },
+    { role: 'assistant', content: '**Error:** Rate limit (429)', isError: true },
+    { role: 'assistant', content: '**Error:** legacy bubble' },
+    { role: 'system', content: 'sys' },
+    { role: 'assistant', content: 'real answer' },
+    { role: 'assistant', content: '' },
+  ]);
+  assert.deepStrictEqual(h.map((x) => x.content), ['hi', 'real answer']);
+});
+check('multimodal parts per provider dialect', () => {
+  const msg = { role: 'user', content: 'look', parts: [
+    { type: 'text', text: 'look' },
+    { type: 'image', mime: 'image/png', data: 'AAAA' },
+    { type: 'file', mime: 'audio/mpeg', data: 'BBBB', name: 'a.mp3' },
+  ]};
+  const oa = m.toOpenAiContent(msg);
+  assert.strictEqual(oa[1].type, 'image_url');
+  assert.ok(oa[1].image_url.url.startsWith('data:image/png;base64,AAAA'));
+  const an = m.toAnthropicContent(msg);
+  assert.strictEqual(an[1].source.media_type, 'image/png');
+  const ge = m.toGeminiParts(msg);
+  assert.strictEqual(ge[1].inlineData.mimeType, 'image/png');
+  assert.strictEqual(ge[2].inlineData.mimeType, 'audio/mpeg');
+  assert.strictEqual(m.toOpenAiContent({ role: 'user', content: 'plain' }), 'plain');
+});
+check('auto-switch provider on key connect', () => {
+  const base = { provider: 'openrouter', model: 'openrouter/free', demoMode: true };
+  const patch = m.autoSwitchPatch(base, {}, 'gemini');
+  assert.deepStrictEqual(patch, { provider: 'gemini', model: 'gemini-2.5-flash', demoMode: false });
+  assert.strictEqual(m.defaultModelFor('openrouter'), 'openrouter/free');
+  // current provider already has a key: no switch
+  assert.strictEqual(m.autoSwitchPatch({ ...base, demoMode: false }, { openrouter: 'sk-or-x' }, 'gemini'), null);
+  // same provider: only leave demo, keep chosen model
+  assert.deepStrictEqual(m.autoSwitchPatch(base, {}, 'openrouter'), { demoMode: false });
+});
+check('free model cost label', () => {
+  assert.strictEqual(m.isFreeModel('openrouter', 'openrouter/free'), true);
+  assert.strictEqual(m.estimateCostEur('openrouter', 'openrouter/free', 100000), 0);
+  assert.strictEqual(m.formatCost(0, 'USD'), '$0.0000 (free)');
+  assert.strictEqual(m.formatCost(0, 'EUR'), '€0.0000 (free)');
+});
+check('attachment kind + size', () => {
+  assert.strictEqual(m.attachmentKind({ name: 'a.png', type: 'image/png' }), 'image');
+  assert.strictEqual(m.attachmentKind({ name: 'a.mp3', type: 'audio/mpeg' }), 'audio');
+  assert.strictEqual(m.attachmentKind({ name: 'a.mp4', type: 'video/mp4' }), 'video');
+  assert.strictEqual(m.attachmentKind({ name: 'a.docx', type: '' }), 'document');
+  assert.strictEqual(m.attachmentKind({ name: 'a.py', type: '' }), 'document');
+  assert.strictEqual(m.formatBytes(1536), '1.5 KB');
 });
 console.log(`\nALL ${passed} TESTS PASS`);

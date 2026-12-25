@@ -32,6 +32,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     keyHint: 'sk-or-… (free :free models available)',
     baseUrl: 'https://openrouter.ai/api/v1',
     models: [
+      { id: 'openrouter/free', label: 'Free Models Router', free: true, pricePer1M: 0, contextLength: 128000, vision: true, tools: true, description: 'OpenRouter routes to an available free model automatically — best default to avoid rate limits.' },
       { id: 'deepseek/deepseek-chat-v3-0324:free', label: 'DeepSeek V3 (free)', free: true, pricePer1M: 0, contextLength: 128000, tools: true, description: 'Strong open-weight general model, free tier on OpenRouter.' },
       { id: 'meta-llama/llama-3.3-70b-instruct:free', label: 'Llama 3.3 70B (free)', free: true, pricePer1M: 0, contextLength: 131000, tools: true, description: 'Meta open-weight instruct model, free tier.' },
       { id: 'google/gemini-2.0-flash-exp:free', label: 'Gemini 2.0 Flash (free)', free: true, pricePer1M: 0, contextLength: 1000000, vision: true, tools: true, description: 'Fast multimodal Gemini with a 1M context window.' },
@@ -112,13 +113,34 @@ export function formatContext(n?: number): string {
   return `${Math.round(n / 1000)}K`;
 }
 
+export type MessagePart =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mime: string; data: string }
+  | { type: 'file'; mime: string; data: string; name: string };
+
+export interface StreamMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  parts?: MessagePart[];
+}
+
+/** Conversation history for an LLM: error bubbles and system rows excluded. */
+export function toHistory(
+  messages: { role: string; content: string; isError?: boolean }[],
+): StreamMessage[] {
+  return messages
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && !m.isError
+      && !m.content.startsWith('**Error:**') && m.content.trim().length > 0)
+    .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+}
+
 export interface StreamRequest {
   provider: ProviderId;
   model: string;
   apiKey: string;
   customBaseUrl: string;
   system: string;
-  messages: { role: 'user' | 'assistant'; content: string }[];
+  messages: StreamMessage[];
   onToken: (text: string) => void;
   signal?: AbortSignal;
   temperature?: number;
@@ -145,10 +167,25 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(text.length / 4));
 }
 
+export function isFreeModel(provider: ProviderId, model: string): boolean {
+  if (model === FREE_ROUTER_MODEL || model.endsWith(':free')) return true;
+  const info = PROVIDERS[provider].models.find((m) => m.id === model);
+  return Boolean(info?.free) || info?.pricePer1M === 0;
+}
+
 export function estimateCostEur(provider: ProviderId, model: string, tokens: number): number {
+  if (isFreeModel(provider, model)) return 0;
   const info = PROVIDERS[provider].models.find((m) => m.id === model);
   const usd = ((info?.pricePer1M ?? 1) * tokens) / 1_000_000;
   return usd * 0.92;
+}
+
+/** Footer cost label; free models read e.g. `$0.0000 (free)`. */
+export function formatCost(costEur: number, currency: 'EUR' | 'USD' | 'GBP'): string {
+  const symbol = currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '$';
+  if (!costEur) return `${symbol}0.0000 (free)`;
+  const value = currency === 'EUR' ? costEur : currency === 'GBP' ? costEur * 0.85 : costEur / 0.92;
+  return `~${symbol}${value.toFixed(4)} est.`;
 }
 
 /** Headers for OpenRouter chat completions (attribution + auth). */
@@ -213,13 +250,52 @@ const openAiDelta = (j: unknown): string => {
   return o.choices?.[0]?.delta?.content ?? '';
 };
 
+function partsOf(m: StreamMessage): MessagePart[] {
+  return m.parts?.length ? m.parts : [{ type: 'text', text: m.content }];
+}
+
+/** OpenAI-compatible content: text + image_url parts; other files become a note. */
+export function toOpenAiContent(m: StreamMessage): string | unknown[] {
+  const parts = partsOf(m);
+  if (parts.length === 1 && parts[0].type === 'text') return parts[0].text;
+  return parts.map((part) => {
+    if (part.type === 'text') return { type: 'text', text: part.text };
+    if (part.type === 'image') {
+      return { type: 'image_url', image_url: { url: `data:${part.mime};base64,${part.data}` } };
+    }
+    return { type: 'text', text: `[Attached file "${part.name}" (${part.mime}) — this provider cannot read it directly.]` };
+  });
+}
+
+/** Anthropic content blocks: text + base64 image source blocks. */
+export function toAnthropicContent(m: StreamMessage): string | unknown[] {
+  const parts = partsOf(m);
+  if (parts.length === 1 && parts[0].type === 'text') return parts[0].text;
+  return parts.map((part) => {
+    if (part.type === 'text') return { type: 'text', text: part.text };
+    if (part.type === 'image') {
+      return { type: 'image', source: { type: 'base64', media_type: part.mime, data: part.data } };
+    }
+    return { type: 'text', text: `[Attached file "${part.name}" (${part.mime}) — this provider cannot read it directly.]` };
+  });
+}
+
+/** Gemini parts: text + inlineData (images, PDF, audio, video). */
+export function toGeminiParts(m: StreamMessage): unknown[] {
+  return partsOf(m).map((part) => {
+    if (part.type === 'text') return { text: part.text };
+    return { inlineData: { mimeType: part.mime, data: part.data } };
+  });
+}
+
 export async function streamChat(req: StreamRequest): Promise<void> {
   const { provider, model, apiKey, system, messages, onToken, signal } = req;
-  const all = system
-    ? [{ role: 'system' as const, content: system }, ...messages]
-    : messages;
 
   if (provider !== 'anthropic' && provider !== 'gemini') {
+    const all = [
+      ...(system ? [{ role: 'system', content: system }] : []),
+      ...messages.map((m) => ({ role: m.role, content: toOpenAiContent(m) })),
+    ];
     const base = provider === 'custom'
       ? (req.customBaseUrl || 'http://localhost:11434/v1').replace(/\/$/, '')
       : (PROVIDERS[provider].baseUrl ?? 'https://openrouter.ai/api/v1');
@@ -256,7 +332,11 @@ export async function streamChat(req: StreamRequest): Promise<void> {
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',
       },
-      body: JSON.stringify({ model, max_tokens: req.maxTokens ?? 4096, temperature: req.temperature, top_p: req.topP, system, messages, stream: true }),
+      body: JSON.stringify({
+        model, max_tokens: req.maxTokens ?? 4096, temperature: req.temperature, top_p: req.topP, system,
+        messages: messages.map((m) => ({ role: m.role, content: toAnthropicContent(m) })),
+        stream: true,
+      }),
       signal,
     });
     await readSse(
@@ -270,9 +350,11 @@ export async function streamChat(req: StreamRequest): Promise<void> {
     return;
   }
 
-  // Gemini
+  // Google Gemini, native API directly from the browser (key in header,
+  // never in a VaultMind server — there is none).
+  const geminiModel = model.replace(/^models\//, '');
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:streamGenerateContent?alt=sse`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -281,7 +363,7 @@ export async function streamChat(req: StreamRequest): Promise<void> {
         generationConfig: { temperature: req.temperature, topP: req.topP, maxOutputTokens: req.maxTokens },
         contents: messages.map((m) => ({
           role: m.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: m.content }],
+          parts: toGeminiParts(m),
         })),
       }),
       signal,
@@ -291,7 +373,7 @@ export async function streamChat(req: StreamRequest): Promise<void> {
     res,
     (j) => {
       const o = j as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-      return o.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+      return o.candidates?.[0]?.content?.parts?.map((x) => x.text ?? '').join('') ?? '';
     },
     onToken,
   );
@@ -328,24 +410,43 @@ export interface LiveModel {
   tools?: boolean;
 }
 
+const NON_CHAT_RE = /lyria|whisper|tts|dall-e|flux|stable-diffusion|imagen/i;
+
+/** True for audio/music/image-only catalogue entries that cannot chat. */
+export function isNonChatModel(m: {
+  id?: string; name?: string;
+  architecture?: { modality?: string; output_modalities?: string[] };
+}): boolean {
+  if (NON_CHAT_RE.test(`${m.id ?? ''} ${m.name ?? ''}`)) return true;
+  const outputs = m.architecture?.output_modalities;
+  if (outputs?.length && !outputs.includes('text')) return true;
+  const modality = m.architecture?.modality ?? '';
+  const arrow = modality.split('->')[1];
+  if (arrow && !arrow.includes('text')) return true;
+  return false;
+}
+
 export function parseOpenRouterModels(json: unknown): LiveModel[] {
   const data = (json as { data?: unknown[] })?.data;
   if (!Array.isArray(data)) return [];
   const out: LiveModel[] = [];
   for (const raw of data) {
-    const m = raw as { id?: string; name?: string; description?: string; context_length?: number; pricing?: { prompt?: string; completion?: string }; architecture?: { modality?: string; input_modalities?: string[] }; supported_parameters?: string[] };
-    if (!m.id) continue;
-    const prompt = Number(m.pricing?.prompt ?? 0) * 1_000_000;
-    const completion = Number(m.pricing?.completion ?? 0) * 1_000_000;
+    const m = raw as { id?: string; name?: string; description?: string; context_length?: number; pricing?: { prompt?: string; completion?: string }; architecture?: { modality?: string; input_modalities?: string[]; output_modalities?: string[] }; supported_parameters?: string[] };
+    if (!m.id || isNonChatModel(m)) continue;
+    const prompt = Number(m.pricing?.prompt ?? NaN) * 1_000_000;
+    const completion = Number(m.pricing?.completion ?? NaN) * 1_000_000;
+    // FREE only when both prices are exactly "0", or the id is a free route.
+    const zeroPriced = m.pricing?.prompt !== undefined && m.pricing?.completion !== undefined
+      && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0;
     out.push({
       id: m.id,
       name: m.name || m.id,
-      free: m.id.endsWith(':free') || (prompt === 0 && completion === 0),
+      free: m.id === FREE_ROUTER_MODEL || m.id.endsWith(':free') || zeroPriced,
       promptPer1M: Number.isFinite(prompt) ? prompt : 0,
       completionPer1M: Number.isFinite(completion) ? completion : 0,
       contextLength: m.context_length,
       description: m.description,
-      vision: Boolean(m.architecture?.input_modalities?.includes('image') || m.architecture?.modality?.includes('image')),
+      vision: Boolean(m.architecture?.input_modalities?.includes('image')),
       tools: Boolean(m.supported_parameters?.includes('tools')),
     });
   }

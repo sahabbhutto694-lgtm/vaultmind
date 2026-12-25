@@ -181,7 +181,7 @@ export default function ModelsView() {
         provider: m.provider,
         id: m.id,
         label: m.label || m.id,
-        free: m.id.endsWith(':free'),
+        free: m.id === 'openrouter/free' || m.id.endsWith(':free'),
         vision: false,
         tools: false,
         reasoning: false,
