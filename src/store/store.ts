@@ -4,6 +4,7 @@ import { uid } from '../types';
 import { BUILT_IN_SKILLS } from '../core/skills/skills';
 import { kvGet, kvSet, kvClear } from '../core/storage/db';
 import { encryptText, decryptText, type EncryptedBlob } from '../core/crypto/vault';
+import { buildSnapshot, parseSnapshot } from '../core/share/snapshot';
 
 export interface Toast { id: string; text: string }
 
@@ -30,8 +31,12 @@ interface State extends Persisted {
   sidebarOpen: boolean;
   rightPanel: { kind: 'artifact'; html: string; title: string } | { kind: 'pii' } | null;
   proOpen: boolean;
+  shareOpen: boolean;
+  setShareOpen: (v: boolean) => void;
   toasts: Toast[];
   lastPii: { token: string; original: string }[];
+  liveModels: import('../core/providers/providers').LiveModel[];
+  setLiveModels: (m: import('../core/providers/providers').LiveModel[]) => void;
 
   load: () => Promise<void>;
   toast: (text: string) => void;
@@ -62,6 +67,8 @@ interface State extends Persisted {
   exportBackup: (passphrase?: string) => Promise<string>;
   importBackup: (text: string, passphrase?: string) => Promise<void>;
   clearAll: () => Promise<void>;
+  exportSnapshot: (scope: 'chat' | 'folder', password: string, stripPii: boolean) => Promise<string>;
+  importSnapshot: (text: string, password: string) => Promise<number>;
 }
 
 const defaultSettings: Settings = {
@@ -71,6 +78,7 @@ const defaultSettings: Settings = {
   demoMode: false,
   currency: 'EUR',
   customPiiTerms: '',
+  customModels: {},
 };
 
 const defaultPlugins: PluginState = {
@@ -79,6 +87,9 @@ const defaultPlugins: PluginState = {
   artifacts: true,
   githubReader: true,
   promptOptimizer: true,
+  mermaid: true,
+  chatExport: true,
+  structuredOutput: false,
 };
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -109,8 +120,9 @@ export const useStore = create<State>((set, get) => {
     activeSkillId: null, prompts: [], plugins: defaultPlugins, settings: defaultSettings,
     plainKeys: undefined, encryptedKeys: null,
     activeChatId: null, apiKeys: {}, vaultPassphrase: null, vaultLocked: false,
+    liveModels: [], setLiveModels: (m) => set({ liveModels: m }),
     theme: typeof document !== 'undefined' && document.documentElement.classList.contains('dark') ? 'dark' : 'light',
-    sidebarOpen: false, rightPanel: null, proOpen: false, toasts: [], lastPii: [],
+    sidebarOpen: false, rightPanel: null, proOpen: false, shareOpen: false, setShareOpen: (v) => set({ shareOpen: v }), toasts: [], lastPii: [],
 
     load: async () => {
       const saved = await kvGet<Persisted>('state-v1');
@@ -250,6 +262,30 @@ export const useStore = create<State>((set, get) => {
         vaultLocked: Boolean(data.encryptedKeys),
         activeChatId: data.chats?.[0]?.id ?? null,
       });
+    },
+    exportSnapshot: async (scope, password, stripPii) => {
+      const s = get();
+      const chat = s.chats.find((c) => c.id === s.activeChatId) ?? s.chats[0];
+      if (!chat) throw new Error('No chat to share yet.');
+      const folder = s.folders.find((f) => f.id === chat.folderId) ?? null;
+      const chats = scope === 'folder' && folder ? s.chats.filter((c) => c.folderId === folder.id) : [chat];
+      const terms = s.settings.customPiiTerms.split(',').map((x) => x.trim()).filter(Boolean);
+      const payload = buildSnapshot(chats, scope === 'folder' ? folder : null, stripPii, terms);
+      return JSON.stringify({ app: 'vaultmind-snapshot', version: 1, encrypted: true, blob: await encryptText(JSON.stringify(payload), password) });
+    },
+    importSnapshot: async (text, password) => {
+      const parsed = JSON.parse(text) as { app?: string; blob?: EncryptedBlob };
+      if (parsed.app !== 'vaultmind-snapshot' || !parsed.blob) throw new Error('Not a VaultMind .vault.json snapshot.');
+      const payload = parseSnapshot(JSON.parse(await decryptText(parsed.blob, password)));
+      const s = get();
+      const folderId = payload.folder ? uid() : null;
+      const chats = payload.chats.map((c) => ({ ...c, id: uid(), folderId: payload.folder ? folderId : c.folderId }));
+      mutate({
+        folders: payload.folder && folderId ? [...s.folders, { ...payload.folder, id: folderId }] : s.folders,
+        chats: [...chats, ...s.chats],
+        activeChatId: chats[0]?.id ?? s.activeChatId,
+      });
+      return chats.length;
     },
     clearAll: async () => {
       await kvClear();

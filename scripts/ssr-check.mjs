@@ -36,6 +36,8 @@ const checks = {
   'sidebar nav': html.includes('Skills Hub') && html.includes('API Vault'),
   'privacy badge': html.includes('100% Local'),
   'pro pill': html.includes('Pro €29'),
+  'share button': html.includes('Share'),
+  'model pill truncate': html.includes('max-w-[180px]'),
 };
 for (const [k, v] of Object.entries(checks)) console.log(k + ':', v);
 if (Object.values(checks).some((v) => !v)) process.exit(1);

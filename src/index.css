@@ -31,3 +31,9 @@ body { @apply bg-canvas text-ink antialiased dark:bg-night dark:text-gray-100; }
 .hljs-comment { color: #64748b; font-style: italic; }
 .hljs-title, .hljs-name { color: #c4b5fd; }
 .hljs-variable, .hljs-template-variable { color: #fca5a5; }
+
+@media print {
+  aside, header, nav, button { display: none !important; }
+  body { background: #fff !important; color: #111318 !important; }
+  main { overflow: visible !important; padding-bottom: 0 !important; }
+}

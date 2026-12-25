@@ -78,3 +78,68 @@ export function optimizePrompt(raw: string): string {
     '- Be specific and concrete; flag anything you are unsure about instead of guessing.',
   ].join('\n');
 }
+
+// ---- Structured output extraction (tables / JSON / lists -> CSV & JSON) ----
+export interface StructuredData { headers: string[]; rows: string[][] }
+
+function splitTableRow(line: string): string[] {
+  return line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim().replace(/\*\*/g, ''));
+}
+
+export function extractStructured(text: string): StructuredData | null {
+  // JSON code block or bare JSON array/object
+  const jsonMatch = text.match(/```(?:json)?\s*([\s\S]*?)```/) || text.match(/(\[[\s\S]*\]|\{[\s\S]*\})/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[1].trim()) as unknown;
+      const arr = Array.isArray(parsed) ? parsed : [parsed];
+      if (arr.length && arr.every((x) => x && typeof x === 'object')) {
+        const headers = [...new Set(arr.flatMap((x) => Object.keys(x as object)))];
+        if (headers.length) {
+          return { headers, rows: arr.map((x) => headers.map((h) => String((x as Record<string, unknown>)[h] ?? ''))) };
+        }
+      }
+    } catch { /* not JSON, fall through */ }
+  }
+  // Markdown table
+  const lines = text.split('\n');
+  for (let i = 0; i + 1 < lines.length; i++) {
+    if (lines[i].includes('|') && /^\s*\|?[\s:|-]+\|?\s*$/.test(lines[i + 1]) && lines[i + 1].includes('-')) {
+      const headers = splitTableRow(lines[i]);
+      const rows: string[][] = [];
+      for (let j = i + 2; j < lines.length && lines[j].includes('|'); j++) rows.push(splitTableRow(lines[j]));
+      if (headers.length && rows.length) return { headers, rows };
+    }
+  }
+  // Bullet / numbered list -> single column
+  const items = lines.map((l) => l.match(/^\s*(?:[-*+]|\d+[.)])\s+(.+)$/)?.[1]?.trim()).filter(Boolean) as string[];
+  if (items.length >= 2) return { headers: ['item'], rows: items.map((x) => [x.replace(/\*\*/g, '')]) };
+  return null;
+}
+
+const csvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+export function structuredToCsv(d: StructuredData): string {
+  return [d.headers, ...d.rows].map((r) => r.map(csvCell).join(',')).join('\n');
+}
+export function structuredToJson(d: StructuredData): string {
+  return JSON.stringify(d.rows.map((r) => Object.fromEntries(d.headers.map((h, i) => [h, r[i] ?? '']))), null, 2);
+}
+
+// ---- Chat export ----
+export function chatToMarkdown(title: string, messages: { role: string; content: string; model?: string }[]): string {
+  const lines = [`# ${title}`, '', `Exported from VaultMind on ${new Date().toISOString().slice(0, 10)}`, ''];
+  for (const m of messages) {
+    if (m.role === 'system') continue;
+    lines.push(`## ${m.role === 'user' ? 'You' : `Assistant${m.model ? ` (${m.model})` : ''}`}`, '', m.content, '');
+  }
+  return lines.join('\n');
+}
+
+export function downloadText(filename: string, text: string, type = 'text/plain'): void {
+  const blob = new Blob([text], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}

@@ -47,6 +47,9 @@ export interface PluginState {
   artifacts: boolean;
   githubReader: boolean;
   promptOptimizer: boolean;
+  mermaid: boolean;
+  chatExport: boolean;
+  structuredOutput: boolean;
 }
 
 export interface Settings {
@@ -56,6 +59,7 @@ export interface Settings {
   demoMode: boolean;
   currency: 'EUR' | 'USD';
   customPiiTerms: string;
+  customModels: Partial<Record<ProviderId, string>>;
 }
 
 export type ApiKeys = Partial<Record<ProviderId, string>>;

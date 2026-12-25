@@ -2,13 +2,16 @@ import { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Send, ShieldCheck, ShieldOff, Paperclip, Sparkles, Square, Play, KeyRound,
-  Blocks, Eye, FileText, X, Wand2,
+  Blocks, Eye, FileText, X, Wand2, ChevronDown, FileDown, Table2, Printer,
 } from 'lucide-react';
 import { useStore, allSkills } from '../store/store';
 import { SafeMarkdown, btnPrimary, btnGhost } from '../components/ui';
 import { PROVIDERS, streamChat, streamDemo, estimateTokens, estimateCostEur } from '../core/providers/providers';
 import { maskPii, restorePii } from '../core/pii/pii';
-import { readDocumentLocally, optimizePrompt } from '../core/plugins/plugins';
+import { readDocumentLocally, optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown, downloadText } from '../core/plugins/plugins';
+import ModelPicker from '../components/ModelPicker';
+import DOMPurify from 'dompurify';
+import { marked } from 'marked';
 import { uid, type ChatMessage } from '../types';
 
 function extractArtifact(text: string): string | null {
@@ -24,6 +27,7 @@ export default function ChatView() {
   const [attachment, setAttachment] = useState<{ name: string; text: string } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [modelOpen, setModelOpen] = useState(false);
 
   const chat = s.chats.find((c) => c.id === s.activeChatId) ?? null;
   const skill = allSkills(s).find((x) => x.id === s.activeSkillId) ?? null;
@@ -145,8 +149,39 @@ export default function ChatView() {
     }
   }
 
+  function exportMd() {
+    if (!chat) return;
+    downloadText(`${chat.title.replace(/[^\w-]+/g, '-').slice(0, 40) || 'vaultmind-chat'}.md`,
+      chatToMarkdown(chat.title, chat.messages), 'text/markdown');
+    s.toast('Chat exported as Markdown.');
+  }
+  function exportPdf() {
+    if (!chat) return;
+    const md = chatToMarkdown(chat.title, chat.messages);
+    const html = DOMPurify.sanitize(marked.parse(md, { async: false }) as string, {
+      FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
+    });
+    const w = window.open('', '_blank');
+    if (!w) { s.toast('Popup blocked — allow popups to print the PDF.'); return; }
+    w.document.write(`<!doctype html><html><head><title>${chat.title.replace(/</g, '&lt;')}</title><style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 24px;color:#111318;line-height:1.6}h1{font-size:22px}h2{font-size:15px;margin-top:28px;border-top:1px solid #E6E8EC;padding-top:16px}pre{background:#F7F8FA;padding:12px;overflow-x:auto;border-radius:8px}code{font-family:ui-monospace,monospace;font-size:13px}table{border-collapse:collapse}th,td{border:1px solid #E6E8EC;padding:6px 10px;text-align:left}@media print{body{margin:0}}</style></head><body>${html}</body></html>`);
+    w.document.close();
+    w.focus();
+    setTimeout(() => w.print(), 300);
+  }
+
   return (
     <div className="mx-auto flex h-full w-full max-w-3xl flex-col px-4">
+      {chat && chat.messages.length > 0 && s.plugins.chatExport && (
+        <div className="flex items-center gap-1.5 pt-3">
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{chat.title}</span>
+          <button onClick={exportMd} className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-white dark:hover:bg-elevated">
+            <FileDown size={14} strokeWidth={1.75} /> Export .md
+          </button>
+          <button onClick={exportPdf} className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs text-sub hover:bg-white dark:hover:bg-elevated">
+            <Printer size={14} strokeWidth={1.75} /> PDF
+          </button>
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto py-6">
         {showOnboarding && (
           <div className="rounded-2xl border border-line bg-white p-6 shadow-soft dark:border-white/10 dark:bg-elevated">
@@ -201,6 +236,22 @@ export default function ChatView() {
                       {(s.settings.currency === 'EUR' ? (m.costEur ?? 0) : (m.costEur ?? 0) / 0.92).toFixed(4)} est.
                     </span>
                   ) : null}
+                  {m.role === 'assistant' && s.plugins.structuredOutput && m.content && (() => {
+                    const data = extractStructured(m.content);
+                    if (!data) return null;
+                    return (
+                      <>
+                        <button className="inline-flex items-center gap-1 font-medium text-cobalt hover:underline"
+                          onClick={() => downloadText('vaultmind-data.csv', structuredToCsv(data), 'text/csv')}>
+                          <Table2 size={13} strokeWidth={1.75} /> CSV
+                        </button>
+                        <button className="inline-flex items-center gap-1 font-medium text-cobalt hover:underline"
+                          onClick={() => downloadText('vaultmind-data.json', structuredToJson(data), 'application/json')}>
+                          JSON
+                        </button>
+                      </>
+                    );
+                  })()}
                   {artifact && (
                     <button
                       className="inline-flex items-center gap-1 font-medium text-cobalt hover:underline"
@@ -271,9 +322,31 @@ export default function ChatView() {
                 <Wand2 size={14} strokeWidth={1.75} /> Optimize prompt
               </button>
             )}
-            <span className="ml-auto hidden font-mono text-[11px] text-sub dark:text-slate-500 sm:block">
-              {PROVIDERS[s.settings.provider].label} · {s.settings.demoMode ? 'demo' : s.settings.model}
-            </span>
+            <button
+              onClick={() => s.setPlugin('structuredOutput', !s.plugins.structuredOutput)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium ${s.plugins.structuredOutput ? 'bg-cobalt/10 text-cobalt' : 'text-sub hover:bg-canvas dark:hover:bg-surface'}`}
+              title="Structured output: download AI tables/lists as CSV or JSON"
+            >
+              <Table2 size={14} strokeWidth={1.75} /> CSV/JSON {s.plugins.structuredOutput ? 'on' : 'off'}
+            </button>
+            <div className="relative ml-auto">
+              <button
+                onClick={() => setModelOpen((v) => !v)}
+                className="inline-flex max-w-[180px] items-center gap-1 rounded-full bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-sub hover:bg-line/60 dark:bg-surface dark:text-slate-400 sm:max-w-[240px]"
+                title={`${PROVIDERS[s.settings.provider].label} · ${s.settings.demoMode ? 'demo' : s.settings.model}`}
+              >
+                <span className="truncate">{PROVIDERS[s.settings.provider].label} · {s.settings.demoMode ? 'demo' : s.settings.model}</span>
+                <ChevronDown size={13} strokeWidth={1.75} className="shrink-0" />
+              </button>
+              {modelOpen && (
+                <>
+                  <button aria-label="Close model picker" className="fixed inset-0 z-40 cursor-default" onClick={() => setModelOpen(false)} />
+                  <div className="absolute bottom-full right-0 z-50 mb-2 w-[min(92vw,420px)] rounded-2xl border border-line bg-white p-4 shadow-soft dark:border-white/10 dark:bg-elevated">
+                    <ModelPicker compact onPick={() => setModelOpen(false)} />
+                  </div>
+                </>
+              )}
+            </div>
             {busy ? (
               <button onClick={() => abortRef.current?.abort()} className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-red-600 text-white" aria-label="Stop">
                 <Square size={16} strokeWidth={1.75} />

@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { HashRouter, Routes, Route, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import {
   MessageSquare, Scale, Blocks, Puzzle, KeyRound, Plus, Search, FolderPlus,
-  Trash2, Sun, Moon, ShieldCheck, X, Crown, BookMarked, PanelLeft,
+  Trash2, Sun, Moon, ShieldCheck, X, Crown, BookMarked, PanelLeft, Share2, Download, Upload, Users, Lock,
 } from 'lucide-react';
 import { useStore } from './store/store';
 import { Modal, Toasts, ArtifactFrame, btnPrimary, btnGhost, inputCls, labelCls } from './components/ui';
 import ChatView from './views/ChatView';
+import { downloadText } from './core/plugins/plugins';
 import CompareView from './views/CompareView';
 import SkillsHubView from './views/SkillsHubView';
 import PluginsView from './views/PluginsView';
@@ -184,6 +185,10 @@ function Header() {
         </span>
       )}
       <div className="ml-auto flex items-center gap-1.5">
+        <button onClick={() => s.setShareOpen(true)}
+          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1.5 text-xs font-semibold hover:bg-canvas dark:border-white/10 dark:bg-elevated dark:hover:bg-surface">
+          <Share2 size={13} strokeWidth={1.75} /> Share
+        </button>
         <button onClick={() => s.setProOpen(true)}
           className="inline-flex items-center gap-1.5 rounded-full bg-ink px-3 py-1.5 text-xs font-semibold text-white dark:bg-elevated dark:ring-1 dark:ring-white/15">
           <Crown size={13} strokeWidth={1.75} /> Pro €29 once
@@ -284,6 +289,104 @@ function ProModal() {
   );
 }
 
+
+function ShareModal() {
+  const s = useStore();
+  const [tab, setTab] = useState<'snapshot' | 'team'>('snapshot');
+  const [scope, setScope] = useState<'chat' | 'folder'>('chat');
+  const [password, setPassword] = useState('');
+  const [stripPii, setStripPii] = useState(true);
+  const importRef = useRef<HTMLInputElement>(null);
+  if (!s.shareOpen) return null;
+  const chat = s.chats.find((c) => c.id === s.activeChatId) ?? s.chats[0];
+  const folder = s.folders.find((f) => f.id === chat?.folderId);
+  return (
+    <Modal title="Share Workspace" wide onClose={() => s.setShareOpen(false)}>
+      <div className="mb-4 flex gap-1.5">
+        <button onClick={() => setTab('snapshot')}
+          className={`rounded-full px-3 py-1.5 text-xs font-semibold ${tab === 'snapshot' ? 'bg-cobalt text-white' : 'border border-line text-sub dark:border-white/10'}`}>
+          Snapshot Share (live now, $0)
+        </button>
+        <button onClick={() => setTab('team')}
+          className={`rounded-full px-3 py-1.5 text-xs font-semibold ${tab === 'team' ? 'bg-cobalt text-white' : 'border border-line text-sub dark:border-white/10'}`}>
+          Live Team Collab (preview)
+        </button>
+      </div>
+      {tab === 'snapshot' ? (
+        <div className="space-y-3">
+          <p className="text-sm text-sub dark:text-slate-400">
+            Export an encrypted <span className="font-mono">.vault.json</span> snapshot another person can import into VaultMind.
+            API keys are never included.
+          </p>
+          <div>
+            <label className={labelCls}>Scope</label>
+            <select className={inputCls} value={scope} onChange={(e) => setScope(e.target.value as 'chat' | 'folder')}>
+              <option value="chat">Current chat{chat ? `: ${chat.title}` : ''}</option>
+              <option value="folder" disabled={!folder}>Project folder{folder ? `: ${folder.name}` : ' (current chat has no folder)'}</option>
+            </select>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={stripPii} onChange={(e) => setStripPii(e.target.checked)} />
+            Strip PII before sharing (emails, IBANs, cards, client names → tokens)
+          </label>
+          <div>
+            <label className={labelCls}>Snapshot password (AES-256-GCM)</label>
+            <input type="password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)}
+              placeholder="Minimum 8 characters — share it separately" />
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button className={btnPrimary} disabled={!chat || password.length < 8} onClick={async () => {
+              try {
+                const text = await s.exportSnapshot(scope, password, stripPii);
+                downloadText('vaultmind-snapshot.vault.json', text, 'application/json');
+                s.toast('Encrypted snapshot downloaded.');
+              } catch (e) { s.toast(e instanceof Error ? e.message : 'Export failed.'); }
+            }}>
+              <Download size={15} strokeWidth={1.75} /> Export snapshot
+            </button>
+            <input ref={importRef} type="file" accept=".json,.vault.json" className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (!f) return;
+                try {
+                  const n = await s.importSnapshot(await f.text(), password);
+                  s.toast(`Imported ${n} chat${n === 1 ? '' : 's'} from snapshot.`);
+                  s.setShareOpen(false);
+                } catch (err) { s.toast(err instanceof Error ? err.message : 'Import failed — wrong password?'); }
+              }} />
+            <button className={btnGhost} disabled={password.length < 8} onClick={() => importRef.current?.click()}>
+              <Upload size={15} strokeWidth={1.75} /> Import snapshot
+            </button>
+          </div>
+          <p className="flex items-start gap-2 text-xs text-sub dark:text-slate-500">
+            <Lock size={13} strokeWidth={1.75} className="mt-0.5 shrink-0" />
+            The file is encrypted on your device. Send the password through a different channel than the file.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-3 text-sm">
+          <p className="flex items-start gap-2">
+            <Users size={17} strokeWidth={1.75} className="mt-0.5 shrink-0 text-cobalt" />
+            <span><strong>Shared Workspace Links are coming.</strong> Invite guests into a workspace while your API key stays private on your device — guests never see or use your key directly.</span>
+          </p>
+          <p className="text-sub dark:text-slate-400">Sensitive guest actions will need your live Approve / Deny:</p>
+          <ul className="list-disc space-y-1 pl-5 text-sub dark:text-slate-400">
+            <li>Changing the model or provider</li>
+            <li>Disabling the PII Shield</li>
+            <li>Installing or enabling skills</li>
+            <li>Deleting folders or chats</li>
+          </ul>
+          <p className="rounded-xl bg-canvas p-3 text-sub dark:bg-surface dark:text-slate-400">
+            Until then, Snapshot Share above works today at $0 — encrypted file, PII stripped, no server in between.
+          </p>
+          <button className={btnPrimary} onClick={() => setTab('snapshot')}>Use Snapshot Share</button>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 function Shell() {
   const s = useStore();
   useEffect(() => { void s.load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -310,6 +413,7 @@ function Shell() {
       <RightPanel />
       <MobileNav />
       <ProModal />
+      <ShareModal />
       <Toasts />
     </div>
   );

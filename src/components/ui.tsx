@@ -1,4 +1,5 @@
-import { useEffect, useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import hljs from 'highlight.js/lib/core';
@@ -9,7 +10,7 @@ import xml from 'highlight.js/lib/languages/xml';
 import css from 'highlight.js/lib/languages/css';
 import json from 'highlight.js/lib/languages/json';
 import bash from 'highlight.js/lib/languages/bash';
-import { X } from 'lucide-react';
+import { X, Download } from 'lucide-react';
 import { useStore } from '../store/store';
 
 hljs.registerLanguage('javascript', javascript);
@@ -23,8 +24,49 @@ hljs.registerLanguage('bash', bash);
 
 marked.setOptions({ breaks: true });
 
-/** Renders AI/markdown content only after DOMPurify sanitization. */
-export function SafeMarkdown({ text }: { text: string }) {
+/** Mermaid diagram: lazy-loaded, strict security, SVG sanitized before insert. */
+export function MermaidDiagram({ code }: { code: string }) {
+  const [svg, setSvg] = useState<string>('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const mermaid = (await import('mermaid')).default;
+        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral' });
+        const id = 'vm-mmd-' + Math.random().toString(36).slice(2, 10);
+        const { svg: raw } = await mermaid.render(id, code);
+        const clean = DOMPurify.sanitize(raw, { USE_PROFILES: { svg: true, svgFilters: true } });
+        if (alive) setSvg(clean);
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : 'Diagram could not be rendered.');
+      }
+    })();
+    return () => { alive = false; };
+  }, [code]);
+  if (error) return <pre className="overflow-x-auto rounded-xl bg-black/[.06] p-3 font-mono text-xs dark:bg-white/10">{code}\n\n({error})</pre>;
+  if (!svg) return <p className="animate-pulse text-sm text-sub">Rendering diagram…</p>;
+  return (
+    <div className="my-3 rounded-2xl border border-line bg-white p-3 dark:border-white/10 dark:bg-surface">
+      <div className="overflow-x-auto [&_svg]:mx-auto [&_svg]:max-w-full" dangerouslySetInnerHTML={{ __html: svg }} />
+      <button
+        className="mt-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium text-cobalt hover:bg-canvas dark:hover:bg-elevated"
+        onClick={() => {
+          const blob = new Blob([svg], { type: 'image/svg+xml' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'vaultmind-diagram.svg';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        }}
+      >
+        <Download size={13} strokeWidth={1.75} /> Download SVG
+      </button>
+    </div>
+  );
+}
+
+function MarkdownBlock({ text }: { text: string }) {
   const html = useMemo(() => {
     const raw = marked.parse(text, { async: false }) as string;
     const highlighted = raw.replace(
@@ -49,6 +91,22 @@ export function SafeMarkdown({ text }: { text: string }) {
   return <div className="vm-md" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+/** Renders AI/markdown content only after DOMPurify sanitization; mermaid blocks become diagrams when the plugin is on. */
+export function SafeMarkdown({ text }: { text: string }) {
+  const mermaidOn = useStore((s) => s.plugins.mermaid);
+  const parts = useMemo(() => text.split(/```mermaid\n([\s\S]*?)```/g), [text]);
+  if (!mermaidOn || parts.length === 1) return <MarkdownBlock text={text} />;
+  return (
+    <div>
+      {parts.map((part, i) =>
+        i % 2 === 1
+          ? <MermaidDiagram key={i} code={part.trim()} />
+          : part.trim() ? <MarkdownBlock key={i} text={part} /> : null,
+      )}
+    </div>
+  );
+}
+
 /** Hardened artifact sandbox: allow-scripts ONLY, never allow-same-origin. */
 export function ArtifactFrame({ html, title }: { html: string; title: string }) {
   return (
@@ -70,11 +128,11 @@ export function Modal({ title, onClose, children, wide }: {
     window.addEventListener('keydown', fn);
     return () => window.removeEventListener('keydown', fn);
   }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 backdrop-blur-sm sm:items-center sm:p-6"
+  const node = (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
       onClick={onClose}>
       <div
-        className={`vm-modal max-h-[92vh] w-full overflow-y-auto rounded-t-2xl border border-line bg-white p-6 shadow-soft dark:border-white/10 dark:bg-elevated ${wide ? 'max-w-2xl' : 'max-w-md'}`}
+        className={`vm-modal max-h-[92vh] w-full overflow-y-auto rounded-2xl border border-line bg-white p-6 shadow-soft dark:border-white/10 dark:bg-elevated ${wide ? 'max-w-2xl' : 'max-w-md'}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
@@ -87,6 +145,7 @@ export function Modal({ title, onClose, children, wide }: {
       </div>
     </div>
   );
+  return typeof document !== 'undefined' ? createPortal(node, document.body) : node;
 }
 
 export function Toasts() {

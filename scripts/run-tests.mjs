@@ -12,7 +12,9 @@ await build({
       export { maskPii, restorePii } from './src/core/pii/pii.ts';
       export { encryptText, decryptText } from './src/core/crypto/vault.ts';
       export { parseSkillMarkdown, BUILT_IN_SKILLS } from './src/core/skills/skills.ts';
-      export { optimizePrompt } from './src/core/plugins/plugins.ts';
+      export { optimizePrompt, extractStructured, structuredToCsv, structuredToJson, chatToMarkdown } from './src/core/plugins/plugins.ts';
+      export { parseOpenRouterModels } from './src/core/providers/providers.ts';
+      export { buildSnapshot, parseSnapshot } from './src/core/share/snapshot.ts';
       export { estimateTokens } from './src/core/providers/providers.ts';
     `,
     resolveDir: process.cwd(),
@@ -51,8 +53,8 @@ check('wrong passphrase rejected', () => assert.ok(wrongFailed));
 check('ciphertext does not contain key', () => assert.ok(!JSON.stringify(blob).includes('sk-test')));
 
 // Skills
-check('15 built-in skills, 5 categories', () => {
-  assert.strictEqual(m.BUILT_IN_SKILLS.length, 15);
+check('25 built-in skills, 5 categories', () => {
+  assert.strictEqual(m.BUILT_IN_SKILLS.length, 25);
   assert.strictEqual(new Set(m.BUILT_IN_SKILLS.map((s) => s.category)).size, 5);
 });
 const parsed = m.parseSkillMarkdown('---\nname: Test Skill\ndescription: Does things\n---\nYou are helpful.', 'https://raw.githubusercontent.com/x/y/main/SKILL.md');
@@ -64,5 +66,37 @@ check('SKILL.md frontmatter parsed', () => {
 // Plugins / providers
 check('prompt optimizer structures prompt', () => assert.ok(m.optimizePrompt('write a poem').includes('## Task')));
 check('token estimate sane', () => assert.ok(m.estimateTokens('hello world') >= 2));
+
+
+// V1.5: live models parsing
+const live = m.parseOpenRouterModels({ data: [
+  { id: 'vendor/model:free', name: 'Free One', pricing: { prompt: '0', completion: '0' } },
+  { id: 'vendor/paid', name: 'Paid One', pricing: { prompt: '0.000001', completion: '0.000002' } },
+]});
+check('live models parsed + pricing per 1M', () => {
+  assert.strictEqual(live.length, 2);
+  assert.strictEqual(live[0].free, true);
+  assert.strictEqual(live[1].promptPer1M, 1);
+  assert.strictEqual(live[1].completionPer1M, 2);
+});
+const tbl = m.extractStructured('Here:\n\n| Name | City |\n|---|---|\n| Anna | Berlin |\n| "Bob, Jr" | Paris |');
+check('markdown table extracted', () => {
+  assert.deepStrictEqual(tbl.headers, ['Name', 'City']);
+  assert.strictEqual(tbl.rows.length, 2);
+});
+check('csv quoting', () => assert.ok(m.structuredToCsv(tbl).includes('"""Bob, Jr""",Paris')));
+check('json extraction', () => {
+  const j = m.extractStructured('```json\n[{"a":1,"b":"x"}]\n```');
+  assert.deepStrictEqual(JSON.parse(m.structuredToJson(j)), [{ a: '1', b: 'x' }]);
+});
+check('list extraction', () => assert.strictEqual(m.extractStructured('- one\n- two').rows.length, 2));
+check('chat markdown export', () => assert.ok(m.chatToMarkdown('T', [{ role: 'user', content: 'hi' }]).includes('## You')));
+const snap = m.buildSnapshot([{ id: '1', title: 'Mail anna@acme.de', folderId: null, createdAt: 1, updatedAt: 1,
+  messages: [{ id: 'm', role: 'user', content: 'IBAN DE89 3704 0044 0532 0130 00', createdAt: 1 }] }], null, true, []);
+check('snapshot strips PII, no keys', () => {
+  const txt = JSON.stringify(snap);
+  assert.ok(!txt.includes('anna@acme.de') && !txt.includes('DE89'));
+  assert.strictEqual(m.parseSnapshot(snap).chats.length, 1);
+});
 
 console.log(`\nALL ${passed} TESTS PASS`);

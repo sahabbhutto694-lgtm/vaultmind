@@ -4,6 +4,7 @@ import { useStore } from '../store/store';
 import { btnPrimary, btnGhost, inputCls, labelCls } from '../components/ui';
 import { PROVIDERS } from '../core/providers/providers';
 import type { ProviderId } from '../types';
+import ModelPicker from '../components/ModelPicker';
 
 export default function SettingsVaultView() {
   const s = useStore();
@@ -42,38 +43,8 @@ export default function SettingsVaultView() {
       </p>
 
       <section className="mt-6 rounded-2xl border border-line bg-white p-5 shadow-soft dark:border-white/10 dark:bg-elevated">
-        <h2 className="font-medium tracking-tight">Provider &amp; model</h2>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className={labelCls}>Provider</label>
-            <select className={inputCls} value={s.settings.provider}
-              onChange={(e) => {
-                const provider = e.target.value as ProviderId;
-                s.setSettings({ provider, model: PROVIDERS[provider].models[0].id });
-              }}>
-              {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => (
-                <option key={p} value={p}>{PROVIDERS[p].label}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className={labelCls}>Model</label>
-            <select className={inputCls} value={s.settings.model}
-              onChange={(e) => s.setSettings({ model: e.target.value })}>
-              {PROVIDERS[s.settings.provider].models.map((m) => (
-                <option key={m.id} value={m.id}>{m.label}{m.free ? ' — $0' : ''}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-        {s.settings.provider === 'custom' && (
-          <div className="mt-3">
-            <label className={labelCls}>Custom base URL (OpenAI-compatible / Ollama)</label>
-            <input className={inputCls} value={s.settings.customBaseUrl}
-              onChange={(e) => s.setSettings({ customBaseUrl: e.target.value })}
-              placeholder="http://localhost:11434/v1" />
-          </div>
-        )}
+        <h2 className="mb-3 font-medium tracking-tight">Provider &amp; model</h2>
+        <ModelPicker />
         <label className="mt-4 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={s.settings.demoMode}
             onChange={(e) => s.setSettings({ demoMode: e.target.checked })} />
@@ -108,6 +79,23 @@ export default function SettingsVaultView() {
                 onChange={(e) => void s.setApiKey(p, e.target.value)} />
             </div>
           ))}
+        </div>
+        <div className="mt-4 border-t border-line pt-4 dark:border-white/10">
+          <p className={labelCls}>Custom Model ID per provider</p>
+          <div className="space-y-2">
+            {(Object.keys(PROVIDERS) as ProviderId[]).map((p) => (
+              <div key={p} className="flex items-center gap-2">
+                <span className="w-32 shrink-0 text-xs text-sub dark:text-slate-400">{PROVIDERS[p].label}</span>
+                <input className={`${inputCls} font-mono`} placeholder="Any model ID…"
+                  value={s.settings.customModels[p] ?? ''}
+                  onChange={(e) => s.setSettings({ customModels: { ...s.settings.customModels, [p]: e.target.value } })} />
+                <button className={btnGhost} disabled={!(s.settings.customModels[p] ?? '').trim()}
+                  onClick={() => { s.setSettings({ provider: p, model: (s.settings.customModels[p] ?? '').trim() }); s.toast('Custom model active.'); }}>
+                  Use
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
         {!s.encryptedKeys && (
           <p className="mt-3 text-xs text-amber-700 dark:text-amber-400">

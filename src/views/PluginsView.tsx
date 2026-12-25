@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Puzzle, ShieldCheck, FileText, LayoutDashboard, GitBranch, Wand2 } from 'lucide-react';
+import { Puzzle, ShieldCheck, FileText, LayoutDashboard, GitBranch, Wand2, Workflow, FileDown, Table2 } from 'lucide-react';
 import { useStore } from '../store/store';
 import { btnGhost, inputCls, labelCls } from '../components/ui';
 import { readGitHubRepo, optimizePrompt } from '../core/plugins/plugins';
@@ -16,6 +16,12 @@ const PLUGINS: { key: keyof PluginState; name: string; desc: string; icon: typeo
     desc: 'Pull a public repo README and file list into context for code questions.' },
   { key: 'promptOptimizer', name: 'Prompt Optimizer', icon: Wand2,
     desc: 'One click turns a rough prompt into structured instructions, locally.' },
+  { key: 'mermaid', name: 'Mermaid Diagram Renderer', icon: Workflow,
+    desc: 'Mermaid code blocks in chat render as clean SVG flowcharts with 1-click SVG download, sanitized locally.' },
+  { key: 'chatExport', name: '1-Click Chat Export', icon: FileDown,
+    desc: 'Download the current conversation as clean Markdown or print-ready PDF from the chat header.' },
+  { key: 'structuredOutput', name: 'Structured Output / JSON & CSV Extractor', icon: Table2,
+    desc: 'Turn AI tables and lists into instant downloadable .csv or .json files, parsed on your device.' },
 ];
 
 export default function PluginsView() {
@@ -50,7 +56,7 @@ export default function PluginsView() {
         <Puzzle size={20} strokeWidth={1.75} className="text-cobalt" /> Browser Plugins
       </h1>
       <p className="mt-1 text-sm text-sub dark:text-slate-400">
-        Five built-in plugins, $0, running entirely in your browser. Toggle per workspace.
+        Eight built-in plugins, $0, running entirely in your browser. Toggle per workspace.
       </p>
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2">

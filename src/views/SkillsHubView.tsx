@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Blocks, Download, Plus, Trash2, ShieldAlert } from 'lucide-react';
+import { Blocks, Download, Plus, Trash2, ShieldAlert, Search } from 'lucide-react';
 import { useStore, allSkills } from '../store/store';
 import { Modal, btnPrimary, btnGhost, inputCls, labelCls } from '../components/ui';
 import { SKILL_CATEGORIES, fetchGitHubSkill, type ImportedSkillDraft } from '../core/skills/skills';
@@ -14,8 +14,14 @@ export default function SkillsHubView() {
   const [importing, setImporting] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState({ name: '', category: 'Custom', description: '', instructions: '' });
-  const skills = allSkills(s);
-  const categories = [...SKILL_CATEGORIES, ...new Set(skills.map((x) => x.category).filter((c) => !SKILL_CATEGORIES.includes(c)))];
+  const [query, setQuery] = useState('');
+  const [catFilter, setCatFilter] = useState('All');
+  const all = allSkills(s);
+  const q = query.trim().toLowerCase();
+  const skills = all.filter((x) =>
+    (catFilter === 'All' || x.category === catFilter) &&
+    (!q || x.name.toLowerCase().includes(q) || x.description.toLowerCase().includes(q) || x.category.toLowerCase().includes(q)));
+  const categories = [...SKILL_CATEGORIES, ...new Set(all.map((x) => x.category).filter((c) => !SKILL_CATEGORIES.includes(c)))];
 
   async function doImport() {
     setImporting(true);
@@ -36,7 +42,7 @@ export default function SkillsHubView() {
             <Blocks size={20} strokeWidth={1.75} className="text-cobalt" /> Niche Skills Hub
           </h1>
           <p className="mt-1 text-sm text-sub dark:text-slate-400">
-            One click turns a general model into a niche specialist. Skills are plain instructions, stored locally.
+            {all.length} skills. One click turns a general model into a niche specialist. Skills are plain instructions, stored locally.
           </p>
         </div>
         <button className={`${btnPrimary} ml-auto`} onClick={() => setCreateOpen(true)}>
@@ -59,7 +65,22 @@ export default function SkillsHubView() {
         </p>
       </div>
 
-      {categories.map((cat) => (
+      <div className="relative mt-5">
+        <Search size={15} strokeWidth={1.75} className="absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search 25 skills…"
+          className="w-full rounded-xl border border-line bg-white py-2.5 pl-9 pr-3 text-sm outline-none focus:border-cobalt dark:border-white/10 dark:bg-elevated" />
+      </div>
+      <div className="mt-3 flex flex-wrap gap-1.5">
+        {['All', ...categories].map((cat) => (
+          <button key={cat} onClick={() => setCatFilter(cat)}
+            className={`rounded-full px-3 py-1.5 text-xs font-medium ${catFilter === cat ? 'bg-cobalt text-white' : 'border border-line bg-white text-sub hover:bg-canvas dark:border-white/10 dark:bg-elevated dark:text-slate-400'}`}>
+            {cat}
+          </button>
+        ))}
+      </div>
+      {skills.length === 0 && <p className="mt-6 text-sm text-sub dark:text-slate-400">No skills match your search.</p>}
+
+      {categories.filter((cat) => skills.some((x) => x.category === cat)).map((cat) => (
         <section key={cat} className="mt-8">
           <h2 className="text-[11px] font-semibold uppercase tracking-wider text-sub dark:text-slate-400">{cat}</h2>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

@@ -204,3 +204,40 @@ export async function streamDemo(
     await new Promise((r) => setTimeout(r, 12));
   }
 }
+
+// ---- Live OpenRouter model catalogue (public endpoint, no key) ----
+export interface LiveModel {
+  id: string;
+  name: string;
+  free: boolean;
+  promptPer1M: number;
+  completionPer1M: number;
+  contextLength?: number;
+}
+
+export function parseOpenRouterModels(json: unknown): LiveModel[] {
+  const data = (json as { data?: unknown[] })?.data;
+  if (!Array.isArray(data)) return [];
+  const out: LiveModel[] = [];
+  for (const raw of data) {
+    const m = raw as { id?: string; name?: string; context_length?: number; pricing?: { prompt?: string; completion?: string } };
+    if (!m.id) continue;
+    const prompt = Number(m.pricing?.prompt ?? 0) * 1_000_000;
+    const completion = Number(m.pricing?.completion ?? 0) * 1_000_000;
+    out.push({
+      id: m.id,
+      name: m.name || m.id,
+      free: m.id.endsWith(':free') || (prompt === 0 && completion === 0),
+      promptPer1M: Number.isFinite(prompt) ? prompt : 0,
+      completionPer1M: Number.isFinite(completion) ? completion : 0,
+      contextLength: m.context_length,
+    });
+  }
+  return out.sort((a, b) => Number(b.free) - Number(a.free) || a.name.localeCompare(b.name));
+}
+
+export async function fetchOpenRouterModels(): Promise<LiveModel[]> {
+  const res = await fetch('https://openrouter.ai/api/v1/models');
+  if (!res.ok) throw new Error(`OpenRouter models endpoint returned ${res.status}.`);
+  return parseOpenRouterModels(await res.json());
+}
